@@ -945,10 +945,13 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 /* ═══ KnowFlow 正文 [TOC] 目录 / 思维导图双模式组件 ═══ */
 .kf-toc-hidden {
   display: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  height: 0 !important;
 }
 
 .kf-toc-card {
-  margin: 10px 0 16px;
+  margin: 4px 0 8px;
   border: 1px solid var(--background-modifier-border);
   border-radius: 10px;
   background: var(--background-secondary);
@@ -960,7 +963,7 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 5px 10px;
   border-bottom: 1px solid var(--background-modifier-border);
   background: var(--background-secondary-alt, var(--background-secondary));
 }
@@ -1018,13 +1021,13 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 }
 
 .kf-toc-body {
-  padding: 10px 12px;
+  padding: 6px 10px;
 }
 
 .kf-toc-outline {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .kf-toc-outline-item {
@@ -1034,9 +1037,9 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
   border: none;
   background: transparent;
   color: var(--text-normal);
-  font-size: 13px;
-  line-height: 1.5;
-  padding: 4px 8px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  padding: 2px 8px;
   border-radius: 6px;
   cursor: pointer;
 }
@@ -1104,8 +1107,8 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 
 /* ═══ KnowFlow 元数据胶囊化卡片 ═══ */
 .kf-meta-pill-card {
-  margin: 8px 0 14px;
-  padding: 11px 14px;
+  margin: 4px 0 8px;
+  padding: 10px 14px;
   border-radius: 12px;
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);

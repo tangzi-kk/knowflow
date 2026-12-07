@@ -515,6 +515,14 @@ function createLivePreviewTocExtension(plugin: FeishuSyncPlugin) {
   );
 }
 
+function hideTocElement(p: HTMLElement): void {
+  p.classList.add('kf-toc-hidden');
+  const wrapper = p.closest('.el-p');
+  if (wrapper && wrapper.textContent?.trim() === p.textContent?.trim()) {
+    wrapper.classList.add('kf-toc-hidden');
+  }
+}
+
 export function registerTocMindmap(plugin: FeishuSyncPlugin): void {
   plugin.registerEditorExtension(createLivePreviewTocExtension(plugin));
 
@@ -525,7 +533,7 @@ export function registerTocMindmap(plugin: FeishuSyncPlugin): void {
 
     for (const p of paragraphs) {
       if (p.textContent?.trim() === '[Related]') {
-        p.classList.add('kf-toc-hidden');
+        hideTocElement(p);
       }
     }
     const tocParagraphs = paragraphs.filter((p) => p.textContent?.trim() === '[TOC]');
@@ -534,7 +542,7 @@ export function registerTocMindmap(plugin: FeishuSyncPlugin): void {
     const mode = plugin.settings.tocDisplayMode ?? 'outline';
     if (mode === 'hidden') {
       for (const p of tocParagraphs) {
-        p.classList.add('kf-toc-hidden');
+        hideTocElement(p);
       }
       return;
     }
@@ -542,7 +550,7 @@ export function registerTocMindmap(plugin: FeishuSyncPlugin): void {
     const { title, headings } = await resolveFileHeadings(plugin, ctx.sourcePath);
     if (headings.length === 0) {
       for (const p of tocParagraphs) {
-        p.classList.add('kf-toc-hidden');
+        hideTocElement(p);
       }
       return;
     }
