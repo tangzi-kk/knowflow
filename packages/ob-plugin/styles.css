@@ -1161,7 +1161,7 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 .kf-meta-footer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
+  align-items: center;
   gap: 12px;
 }
 
