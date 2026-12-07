@@ -14,7 +14,12 @@ after(async () => {
 });
 
 const source = (await readFile(path.resolve(testDirectory, '../src/tocMindmap.ts'), 'utf8'))
-  .replace(/import \{ MarkdownView, TFile \} from 'obsidian';\r?\n/, 'const MarkdownView = class {}; const TFile = class {};\n');
+  .replace(/import \{ MarkdownView, TFile \} from 'obsidian';\r?\n/, 'const MarkdownView = class {}; const TFile = class {};\n')
+  .replace(/import \{ RangeSetBuilder \} from '@codemirror\/state';\r?\n/, 'const RangeSetBuilder = class {};\n')
+  .replace(
+    /import \{\s*[\s\S]*?\} from '@codemirror\/view';\r?\n/,
+    'const Decoration = { line: () => ({}), replace: () => ({}), none: {} }; const EditorView = class { static scrollIntoView() { return {}; } }; const ViewPlugin = { fromClass: () => ({}) }; const WidgetType = class {};\n',
+  );
 
 const compiled = ts.transpileModule(source, {
   compilerOptions: {

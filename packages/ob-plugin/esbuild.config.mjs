@@ -10,6 +10,8 @@ const buildOptions = {
   bundle: true,
   external: [
     'obsidian',
+    '@codemirror/state',
+    '@codemirror/view',
     // @sync/shared 会被 bundle 进去（不是 external，因为是 workspace 依赖）
   ],
   format: 'cjs',

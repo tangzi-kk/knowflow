@@ -1157,9 +1157,9 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 
 .kf-meta-footer {
   display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
 }
 
 .kf-bottom-left {
@@ -1184,10 +1184,14 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 
 .kf-meta-path {
   font-size: 11.5px;
+  line-height: 1.45;
   color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.kf-cm-hidden-line {
+  display: none !important;
 }
 
 .kf-status-dot {

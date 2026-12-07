@@ -1,4 +1,13 @@
 import { MarkdownView, TFile } from 'obsidian';
+import { RangeSetBuilder } from '@codemirror/state';
+import {
+  Decoration,
+  EditorView,
+  ViewPlugin,
+  WidgetType,
+  type DecorationSet,
+  type ViewUpdate,
+} from '@codemirror/view';
 import type FeishuSyncPlugin from './main.js';
 
 export interface HeadingEntry {
@@ -292,9 +301,229 @@ function navigateToHeading(
   }
 }
 
+function createTocCardElement(
+  plugin: FeishuSyncPlugin,
+  title: string,
+  headings: HeadingEntry[],
+  onNavigate: (headingText: string, line?: number) => void,
+): HTMLElement {
+  const mode = plugin.settings.tocDisplayMode ?? 'outline';
+  const minLevel = Math.min(...headings.map((h) => h.level));
+  const tree = buildHeadingTree(title, headings);
+
+  const card = document.createElement('div');
+  card.className = 'kf-toc-card';
+
+  let activeTab: 'outline' | 'mindmap' = mode === 'mindmap' ? 'mindmap' : 'outline';
+  let collapsed = false;
+
+  const header = document.createElement('div');
+  header.className = 'kf-toc-header';
+
+  const left = document.createElement('div');
+  left.className = 'kf-toc-title-group';
+  const titleSpan = document.createElement('span');
+  titleSpan.className = 'kf-toc-title';
+  titleSpan.textContent = '目录导航';
+  const countBadge = document.createElement('span');
+  countBadge.className = 'kf-toc-count';
+  countBadge.textContent = String(headings.length);
+  left.append(titleSpan, countBadge);
+
+  const controls = document.createElement('div');
+  controls.className = 'kf-toc-controls';
+
+  const tabOutline = document.createElement('button');
+  tabOutline.type = 'button';
+  tabOutline.className = 'kf-toc-tab';
+  tabOutline.textContent = '目录';
+
+  const tabMindmap = document.createElement('button');
+  tabMindmap.type = 'button';
+  tabMindmap.className = 'kf-toc-tab';
+  tabMindmap.textContent = '思维导图';
+
+  const toggleCollapse = document.createElement('button');
+  toggleCollapse.type = 'button';
+  toggleCollapse.className = 'kf-toc-collapse';
+  toggleCollapse.setAttribute('aria-label', '折叠或展开目录');
+
+  controls.append(tabOutline, tabMindmap, toggleCollapse);
+  header.append(left, controls);
+
+  const body = document.createElement('div');
+  body.className = 'kf-toc-body';
+
+  const renderBody = (): void => {
+    tabOutline.classList.toggle('is-active', activeTab === 'outline');
+    tabMindmap.classList.toggle('is-active', activeTab === 'mindmap');
+    toggleCollapse.textContent = collapsed ? '▸' : '▾';
+    body.style.display = collapsed ? 'none' : '';
+    if (collapsed) return;
+
+    body.replaceChildren();
+    if (activeTab === 'outline') {
+      const list = document.createElement('div');
+      list.className = 'kf-toc-outline';
+      for (const h of headings) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'kf-toc-outline-item';
+        row.style.paddingLeft = `${10 + (h.level - minLevel) * 16}px`;
+        row.textContent = h.text;
+        row.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onNavigate(h.text, h.line);
+        });
+        list.appendChild(row);
+      }
+      body.appendChild(list);
+    } else {
+      const wrap = document.createElement('div');
+      wrap.className = 'kf-toc-mindmap';
+      wrap.innerHTML = renderMindmapSvg(tree);
+      wrap.querySelectorAll<SVGGElement>('.kf-toc-mm-node').forEach((nodeEl) => {
+        const targetHeading = nodeEl.dataset.heading;
+        if (!targetHeading || nodeEl.classList.contains('kf-toc-mm-root')) return;
+        const rawLine = nodeEl.dataset.line;
+        const line = rawLine !== undefined ? Number(rawLine) : undefined;
+        nodeEl.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onNavigate(targetHeading, Number.isFinite(line) ? line : undefined);
+        });
+      });
+      body.appendChild(wrap);
+    }
+  };
+
+  tabOutline.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    activeTab = 'outline';
+    collapsed = false;
+    renderBody();
+  });
+  tabMindmap.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    activeTab = 'mindmap';
+    collapsed = false;
+    renderBody();
+  });
+  toggleCollapse.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    collapsed = !collapsed;
+    renderBody();
+  });
+
+  card.append(header, body);
+  renderBody();
+  return card;
+}
+
+class TocMindmapWidget extends WidgetType {
+  constructor(
+    private readonly plugin: FeishuSyncPlugin,
+    private readonly title: string,
+    private readonly headings: HeadingEntry[],
+    private readonly signature: string,
+  ) {
+    super();
+  }
+
+  eq(other: TocMindmapWidget): boolean {
+    return other.signature === this.signature;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    return createTocCardElement(this.plugin, this.title, this.headings, (_heading, line) => {
+      if (typeof line !== 'number') return;
+      const lineNumber = Math.min(view.state.doc.lines, Math.max(1, line + 1));
+      const pos = view.state.doc.line(lineNumber).from;
+      view.dispatch({
+        selection: { anchor: pos },
+        effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 24 }),
+      });
+    });
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+function createLivePreviewTocExtension(plugin: FeishuSyncPlugin) {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+
+      constructor(view: EditorView) {
+        this.decorations = this.build(view);
+      }
+
+      update(update: ViewUpdate): void {
+        if (update.docChanged || update.selectionSet || update.viewportChanged) {
+          this.decorations = this.build(update.view);
+        }
+      }
+
+      build(view: EditorView): DecorationSet {
+        if (!view.dom.closest('.is-live-preview')) {
+          return Decoration.none;
+        }
+        const doc = view.state.doc;
+        const selection = view.state.selection.main;
+        const cursorFromLine = doc.lineAt(selection.from).number;
+        const cursorToLine = doc.lineAt(selection.to).number;
+        const text = doc.toString();
+        const headings = extractHeadingsFromMarkdown(text);
+        const mode = plugin.settings.tocDisplayMode ?? 'outline';
+        const builder = new RangeSetBuilder<Decoration>();
+
+        for (let lineNo = 1; lineNo <= doc.lines; lineNo++) {
+          if (lineNo >= cursorFromLine && lineNo <= cursorToLine) continue;
+          const line = doc.line(lineNo);
+          const trimmed = line.text.trim();
+          if (trimmed === '[Related]') {
+            builder.add(line.from, line.from, Decoration.line({ class: 'kf-cm-hidden-line' }));
+          } else if (trimmed === '[TOC]') {
+            if (mode === 'hidden' || headings.length === 0) {
+              builder.add(line.from, line.from, Decoration.line({ class: 'kf-cm-hidden-line' }));
+            } else {
+              const title = plugin.app.workspace.getActiveFile()?.basename
+                .replace(/^[SXLZQJD]\d{2,}(?:\.[a-z]\d+)*\s*·\s*/i, '').trim() || '文档导图';
+              const sig = `${mode}:${headings.map((h) => `${h.level}:${h.text}`).join('|')}`;
+              builder.add(
+                line.from,
+                line.to,
+                Decoration.replace({
+                  widget: new TocMindmapWidget(plugin, title, headings, sig),
+                  block: true,
+                }),
+              );
+            }
+          }
+        }
+        return builder.finish();
+      }
+    },
+    {
+      decorations: (value) => value.decorations,
+    },
+  );
+}
+
 export function registerTocMindmap(plugin: FeishuSyncPlugin): void {
+  plugin.registerEditorExtension(createLivePreviewTocExtension(plugin));
+
   plugin.registerMarkdownPostProcessor(async (el, ctx) => {
-    const paragraphs = Array.from(el.querySelectorAll<HTMLParagraphElement>('p'));
+    const paragraphs = el.matches('p')
+      ? [el as HTMLParagraphElement]
+      : Array.from(el.querySelectorAll<HTMLParagraphElement>('p'));
+
     for (const p of paragraphs) {
       if (p.textContent?.trim() === '[Related]') {
         p.classList.add('kf-toc-hidden');
@@ -319,114 +548,10 @@ export function registerTocMindmap(plugin: FeishuSyncPlugin): void {
       return;
     }
 
-    const minLevel = Math.min(...headings.map((h) => h.level));
-    const tree = buildHeadingTree(title, headings);
-
     for (const p of tocParagraphs) {
-      const card = document.createElement('div');
-      card.className = 'kf-toc-card';
-
-      let activeTab: 'outline' | 'mindmap' = mode === 'mindmap' ? 'mindmap' : 'outline';
-      let collapsed = false;
-
-      const header = document.createElement('div');
-      header.className = 'kf-toc-header';
-
-      const left = document.createElement('div');
-      left.className = 'kf-toc-title-group';
-      const titleSpan = document.createElement('span');
-      titleSpan.className = 'kf-toc-title';
-      titleSpan.textContent = '目录导航';
-      const countBadge = document.createElement('span');
-      countBadge.className = 'kf-toc-count';
-      countBadge.textContent = String(headings.length);
-      left.append(titleSpan, countBadge);
-
-      const controls = document.createElement('div');
-      controls.className = 'kf-toc-controls';
-
-      const tabOutline = document.createElement('button');
-      tabOutline.type = 'button';
-      tabOutline.className = 'kf-toc-tab';
-      tabOutline.textContent = '目录';
-
-      const tabMindmap = document.createElement('button');
-      tabMindmap.type = 'button';
-      tabMindmap.className = 'kf-toc-tab';
-      tabMindmap.textContent = '思维导图';
-
-      const toggleCollapse = document.createElement('button');
-      toggleCollapse.type = 'button';
-      toggleCollapse.className = 'kf-toc-collapse';
-      toggleCollapse.setAttribute('aria-label', '折叠或展开目录');
-
-      controls.append(tabOutline, tabMindmap, toggleCollapse);
-      header.append(left, controls);
-
-      const body = document.createElement('div');
-      body.className = 'kf-toc-body';
-
-      const renderBody = (): void => {
-        tabOutline.classList.toggle('is-active', activeTab === 'outline');
-        tabMindmap.classList.toggle('is-active', activeTab === 'mindmap');
-        toggleCollapse.textContent = collapsed ? '▸' : '▾';
-        body.style.display = collapsed ? 'none' : '';
-        if (collapsed) return;
-
-        body.replaceChildren();
-        if (activeTab === 'outline') {
-          const list = document.createElement('div');
-          list.className = 'kf-toc-outline';
-          for (const h of headings) {
-            const row = document.createElement('button');
-            row.type = 'button';
-            row.className = 'kf-toc-outline-item';
-            row.style.paddingLeft = `${10 + (h.level - minLevel) * 16}px`;
-            row.textContent = h.text;
-            row.addEventListener('click', (event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              navigateToHeading(plugin, ctx.sourcePath, h.text, h.line);
-            });
-            list.appendChild(row);
-          }
-          body.appendChild(list);
-        } else {
-          const wrap = document.createElement('div');
-          wrap.className = 'kf-toc-mindmap';
-          wrap.innerHTML = renderMindmapSvg(tree);
-          wrap.querySelectorAll<SVGGElement>('.kf-toc-mm-node').forEach((nodeEl) => {
-            const targetHeading = nodeEl.dataset.heading;
-            if (!targetHeading || nodeEl.classList.contains('kf-toc-mm-root')) return;
-            const rawLine = nodeEl.dataset.line;
-            const line = rawLine !== undefined ? Number(rawLine) : undefined;
-            nodeEl.addEventListener('click', (event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              navigateToHeading(plugin, ctx.sourcePath, targetHeading, Number.isFinite(line) ? line : undefined);
-            });
-          });
-          body.appendChild(wrap);
-        }
-      };
-
-      tabOutline.addEventListener('click', () => {
-        activeTab = 'outline';
-        collapsed = false;
-        renderBody();
+      const card = createTocCardElement(plugin, title, headings, (headingText, line) => {
+        navigateToHeading(plugin, ctx.sourcePath, headingText, line);
       });
-      tabMindmap.addEventListener('click', () => {
-        activeTab = 'mindmap';
-        collapsed = false;
-        renderBody();
-      });
-      toggleCollapse.addEventListener('click', () => {
-        collapsed = !collapsed;
-        renderBody();
-      });
-
-      card.append(header, body);
-      renderBody();
       p.replaceWith(card);
     }
   });
