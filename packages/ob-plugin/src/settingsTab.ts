@@ -255,6 +255,18 @@ export class FeishuSyncSettingTab extends PluginSettingTab {
     });
 
     new Setting(el)
+      .setName('元数据胶囊化卡片')
+      .setDesc('在阅读视图将 [!metadata] 卡片渲染为胶囊化布局（不改动笔记源码）')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.enableMetadataPills ?? true)
+          .onChange(async (value) => {
+            this.plugin.settings.enableMetadataPills = value;
+            await this.save();
+          }),
+      );
+
+    new Setting(el)
       .setName('禅模式简易打字机音效')
       .setDesc('进入禅模式时默认启用机械打字机按键音效（仅音效，不开启 3D 可视化舞台）')
       .addToggle((toggle) =>

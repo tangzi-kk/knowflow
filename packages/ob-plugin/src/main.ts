@@ -29,6 +29,7 @@ import { registerCommands } from './commands.js';
 import { registerFetchEntrypoints } from './fetchEntrypoints.js';
 import { registerImageRenderer, cleanupImageCache } from './imageRender.js';
 import { registerTocMindmap } from './tocMindmap.js';
+import { registerMetadataPills } from './metadataPills.js';
 import { registerKnowFlowRibbon } from './uiEntry.js';
 import {
   isSystemPropertyKey,
@@ -159,6 +160,7 @@ export class FeishuSyncPlugin extends Plugin {
     this.registerUi('拉取入口', () => registerFetchEntrypoints(this));
     this.registerUi('图片渲染', () => registerImageRenderer(this));
     this.registerUi('目录与思维导图', () => registerTocMindmap(this));
+    this.registerUi('元数据胶囊卡片', () => registerMetadataPills(this));
 
     // 启动 HTTP server
     await this.startHttpServer();

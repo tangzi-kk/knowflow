@@ -43,6 +43,8 @@ export interface FeishuSyncSettings {
   zenSimpleTypewriterSound: boolean;
   /** 正文 [TOC] 占位符展示模式：目录树 / 思维导图 / 隐藏。 */
   tocDisplayMode: 'outline' | 'mindmap' | 'hidden';
+  /** 阅读视图是否将 [!metadata] 卡片渲染为胶囊化布局。 */
+  enableMetadataPills: boolean;
   /** 最近活动，仅元数据，最多 50 条。 */
   recentActivity: RecentSync[];
   /** 升级时保留仍被运行版使用的未知字段。 */
@@ -66,6 +68,7 @@ export const DEFAULT_SETTINGS: FeishuSyncSettings = {
   junkMinEffectiveChars: 35,
   zenSimpleTypewriterSound: true,
   tocDisplayMode: 'outline',
+  enableMetadataPills: true,
   recentActivity: [],
   automaticRecognition: true,
   folderAutoEncodingWhitelist: [],

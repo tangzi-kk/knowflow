@@ -1101,3 +1101,162 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
   font-family: var(--font-text);
   user-select: none;
 }
+
+/* ═══ KnowFlow 元数据胶囊化卡片 ═══ */
+.kf-meta-pill-card {
+  margin: 8px 0 14px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.kf-meta-top {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.kf-top-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+}
+
+.kf-top-center {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: center;
+}
+
+.kf-top-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  justify-self: end;
+}
+
+.kf-meta-mid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.kf-meta-divider {
+  height: 1px;
+  background: var(--background-modifier-border);
+}
+
+.kf-meta-footer {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.kf-bottom-left {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.kf-bottom-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.kf-meta-date {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-meta-path {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kf-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.16);
+}
+
+.kf-status-dot.is-invalid {
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16);
+}
+
+.kf-meta-pill-card .kf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.kf-meta-pill-card .kf-pill.is-mono {
+  font-family: var(--font-monospace);
+  font-size: 11.5px;
+}
+
+.kf-meta-pill-card .kf-pill.is-copyable {
+  cursor: pointer;
+}
+
+.kf-meta-pill-card .kf-pill.is-copyable:hover {
+  outline: 1px solid var(--interactive-accent);
+}
+
+.kf-meta-pill-card .kf-pill.is-purple {
+  background: rgba(168, 85, 247, 0.16);
+  color: #c084fc;
+  font-weight: 500;
+}
+
+.theme-light .kf-meta-pill-card .kf-pill.is-purple {
+  background: rgba(147, 51, 234, 0.1);
+  color: #7e22ce;
+}
+
+.kf-meta-pill-card .kf-pill.is-blue {
+  background: rgba(59, 130, 246, 0.14);
+  color: #60a5fa;
+}
+
+.theme-light .kf-meta-pill-card .kf-pill.is-blue {
+  background: rgba(37, 99, 235, 0.1);
+  color: #1d4ed8;
+}
+
+.kf-meta-pill-card .kf-pill.is-amber {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  font-weight: 500;
+}
+
+.theme-light .kf-meta-pill-card .kf-pill.is-amber {
+  background: rgba(217, 119, 6, 0.1);
+  color: #b45309;
+}
