@@ -186,16 +186,13 @@ function renderMetadataPillCard(model: MetadataPillViewModel): HTMLElement {
   const bottomLeft = document.createElement('div');
   bottomLeft.className = 'kf-bottom-left';
   if (model.cleanPath) {
-    const anchor = document.createElement('div');
-    anchor.className = 'kf-path-anchor';
-
     const pathBtn = document.createElement('button');
     pathBtn.type = 'button';
     pathBtn.className = 'kf-meta-path-btn';
     pathBtn.textContent = `📂 ${model.shortPath || model.cleanPath}`;
 
     const popover = document.createElement('div');
-    popover.className = 'kf-path-popover';
+    popover.className = 'kf-path-popover kf-path-portal';
     const parts = model.cleanPath.split(' / ').filter(Boolean);
     parts.forEach((part, index) => {
       if (index > 0) {
@@ -209,17 +206,58 @@ function renderMetadataPillCard(model: MetadataPillViewModel): HTMLElement {
       popover.appendChild(crumb);
     });
 
+    let pinned = false;
+    let hideTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const showPopover = (): void => {
+      if (hideTimer) clearTimeout(hideTimer);
+      const rect = pathBtn.getBoundingClientRect();
+      if (!popover.isConnected) document.body.appendChild(popover);
+      popover.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - 320))}px`;
+      popover.style.top = `${rect.bottom + 6}px`;
+      popover.classList.add('is-visible');
+    };
+
+    const hidePopover = (force = false): void => {
+      if (pinned && !force) return;
+      if (hideTimer) clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => {
+        if (!pathBtn.isConnected || force || !pinned) {
+          popover.classList.remove('is-visible');
+          popover.remove();
+        }
+      }, force ? 0 : 120);
+    };
+
+    pathBtn.addEventListener('mouseenter', () => showPopover());
+    pathBtn.addEventListener('mouseleave', () => hidePopover());
+    popover.addEventListener('mouseenter', () => {
+      if (hideTimer) clearTimeout(hideTimer);
+    });
+    popover.addEventListener('mouseleave', () => hidePopover());
+
     pathBtn.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      anchor.classList.toggle('is-open');
+      pinned = !pinned;
+      if (pinned) {
+        showPopover();
+      } else {
+        hidePopover(true);
+      }
       void navigator.clipboard?.writeText(model.cleanPath).then(() => {
         new Notice(`已复制路径：${model.cleanPath}`);
       });
     });
 
-    anchor.append(pathBtn, popover);
-    bottomLeft.appendChild(anchor);
+    document.addEventListener('click', (event) => {
+      if (pinned && !pathBtn.contains(event.target as Node) && !popover.contains(event.target as Node)) {
+        pinned = false;
+        hidePopover(true);
+      }
+    });
+
+    bottomLeft.appendChild(pathBtn);
   }
 
   const bottomRight = document.createElement('div');
