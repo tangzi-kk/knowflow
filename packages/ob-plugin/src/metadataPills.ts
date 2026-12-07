@@ -253,23 +253,39 @@ async function updateNoteFrontmatter(
   plugin: FeishuSyncPlugin,
   sourcePath: string,
   mutator: (fm: Record<string, unknown>) => void,
-): Promise<void> {
+): Promise<Record<string, unknown> | undefined> {
   const file = plugin.app.vault.getAbstractFileByPath(sourcePath);
-  if (!(file instanceof TFile)) return;
+  if (!(file instanceof TFile)) return undefined;
+  let snapshot: Record<string, unknown> | undefined;
   await plugin.app.fileManager.processFrontMatter(file, (fm) => {
-    mutator(fm as Record<string, unknown>);
+    const record = fm as Record<string, unknown>;
+    mutator(record);
+    snapshot = { ...record };
   });
+  return snapshot;
 }
 
 function renderMetadataPillCard(
   plugin: FeishuSyncPlugin,
   sourcePath: string,
-  model: MetadataPillViewModel,
-  rawTagValue: string,
-  rawRatingScore: string,
+  frontmatter: Record<string, unknown>,
 ): HTMLElement {
+  const model = buildMetadataPillModel(frontmatter, sourcePath);
+  const rawTagValue = asString(frontmatter.标签);
+  const rawRatingScore = asString(frontmatter.评分);
   const card = document.createElement('div');
   card.className = 'kf-meta-pill-card';
+
+  const applyAndRefresh = async (
+    mutator: (fm: Record<string, unknown>) => void,
+    noticeText?: string,
+  ): Promise<void> => {
+    const nextFm = await updateNoteFrontmatter(plugin, sourcePath, mutator);
+    if (nextFm && card.isConnected) {
+      card.replaceWith(renderMetadataPillCard(plugin, sourcePath, nextFm));
+    }
+    if (noticeText) new Notice(noticeText);
+  };
 
   // 第一行：左上角(长编码) | 正中央(日期) | 右上角(状态点 + @协同人)
   const top = document.createElement('div');
@@ -322,13 +338,10 @@ function renderMetadataPillCard(
     });
     attachMiniRemoveX(codePill, '移除编码', () => {
       if (isProtectedPath(sourcePath)) {
-        void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+        void applyAndRefresh((fm) => {
           fm.编码 = '';
           fm.短编码 = '';
-        }).then(() => {
-          codePill.remove();
-          new Notice('已清除 YAML 编码');
-        });
+        }, '已清除 YAML 编码');
       } else {
         openClearEncodingPanel(plugin, sourcePath);
       }
@@ -348,14 +361,13 @@ function renderMetadataPillCard(
     const weekday = m
       ? weekdays[new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay()]
       : '';
-    void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
-      fm.日期 = nextDate;
-      fm.日期索引 = weekday ? [weekday] : [];
-    }).then(() => {
-      dateEl.textContent = nextDate || '📅 日期';
-      dateEl.className = nextDate ? 'kf-pill is-date is-clickable has-remove-x' : 'kf-pill is-add is-clickable';
-      new Notice(nextDate ? `日期已更新为：${nextDate}` : '已清除日期');
-    });
+    void applyAndRefresh(
+      (fm) => {
+        fm.日期 = nextDate;
+        fm.日期索引 = weekday ? [weekday] : [];
+      },
+      nextDate ? `日期已更新为：${nextDate}` : '已清除日期',
+    );
   };
 
   dateEl.addEventListener('click', (event) => {
@@ -442,11 +454,12 @@ function renderMetadataPillCard(
           .setTitle(`${opt.icon} ${opt.value} · ${opt.desc}`)
           .setChecked(model.statusVisual.label === opt.value)
           .onClick(() => {
-            void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
-              fm.状态 = opt.value;
-            }).then(() => {
-              new Notice(`状态已更新为：${opt.value}`);
-            });
+            void applyAndRefresh(
+              (fm) => {
+                fm.状态 = opt.value;
+              },
+              `状态已更新为：${opt.value}`,
+            );
           }),
       );
     }
@@ -476,10 +489,13 @@ function renderMetadataPillCard(
       );
       menu.addItem((item) =>
         item.setTitle(`🗑️ 移除 ${focusedPerson}`).onClick(() => {
-          void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
-            const current = asStringList(fm.关联人物).map((p) => (p.startsWith('@') ? p : `@${p}`));
-            fm.关联人物 = current.filter((p) => p !== focusedPerson);
-          }).then(() => new Notice(`已移除 ${focusedPerson}`));
+          void applyAndRefresh(
+            (fm) => {
+              const current = asStringList(fm.关联人物).map((p) => (p.startsWith('@') ? p : `@${p}`));
+              fm.关联人物 = current.filter((p) => p !== focusedPerson);
+            },
+            `已移除 ${focusedPerson}`,
+          );
         }),
       );
       menu.addSeparator();
@@ -491,15 +507,15 @@ function renderMetadataPillCard(
           .setTitle(`${partner.name} · ${partner.role}`)
           .setChecked(selected)
           .onClick(() => {
-            void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
-              const current = asStringList(fm.关联人物).map((p) => (p.startsWith('@') ? p : `@${p}`));
-              const next = selected
-                ? current.filter((p) => p !== partner.name)
-                : [...new Set([...current, partner.name])];
-              fm.关联人物 = next;
-            }).then(() => {
-              new Notice(selected ? `已移除 ${partner.name}` : `已添加 ${partner.name}`);
-            });
+            void applyAndRefresh(
+              (fm) => {
+                const current = asStringList(fm.关联人物).map((p) => (p.startsWith('@') ? p : `@${p}`));
+                fm.关联人物 = selected
+                  ? current.filter((p) => p !== partner.name)
+                  : [...new Set([...current, partner.name])];
+              },
+              selected ? `已移除 ${partner.name}` : `已添加 ${partner.name}`,
+            );
           }),
       );
     }
@@ -507,9 +523,9 @@ function renderMetadataPillCard(
       menu.addSeparator();
       menu.addItem((item) =>
         item.setTitle('🧹 清空全部协同人').onClick(() => {
-          void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+          void applyAndRefresh((fm) => {
             fm.关联人物 = [];
-          }).then(() => new Notice('已清空协同人'));
+          }, '已清空协同人');
         }),
       );
     }
@@ -531,13 +547,13 @@ function renderMetadataPillCard(
       openPartnerMenu(event, person);
     });
     attachMiniRemoveX(personPill, `移除 ${person}`, () => {
-      void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
-        const current = asStringList(fm.关联人物).map((p) => (p.startsWith('@') ? p : `@${p}`));
-        fm.关联人物 = current.filter((p) => p !== person);
-      }).then(() => {
-        personPill.remove();
-        new Notice(`已移除 ${person}`);
-      });
+      void applyAndRefresh(
+        (fm) => {
+          const current = asStringList(fm.关联人物).map((p) => (p.startsWith('@') ? p : `@${p}`));
+          fm.关联人物 = current.filter((p) => p !== person);
+        },
+        `已移除 ${person}`,
+      );
     });
     topRight.appendChild(personPill);
   }
@@ -568,16 +584,16 @@ function renderMetadataPillCard(
       );
       menu.addItem((item) =>
         item.setTitle(`🗑️ 移除 ${kw}`).onClick(() => {
-          void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+          void applyAndRefresh((fm) => {
             const target = kw.replace(/^#/, '');
             fm.关键词 = asStringList(fm.关键词).filter((k) => k.replace(/^#/, '') !== target);
-          }).then(() => kwPill.remove());
+          });
         }),
       );
       if (model.keywords.length > 1) {
         menu.addItem((item) =>
           item.setTitle('🧹 清空全部关键词').onClick(() => {
-            void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+            void applyAndRefresh((fm) => {
               fm.关键词 = [];
             });
           }),
@@ -586,13 +602,13 @@ function renderMetadataPillCard(
       menu.showAtMouseEvent(event);
     });
     attachMiniRemoveX(kwPill, `移除 ${kw}`, () => {
-      void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
-        const target = kw.replace(/^#/, '');
-        fm.关键词 = asStringList(fm.关键词).filter((k) => k.replace(/^#/, '') !== target);
-      }).then(() => {
-        kwPill.remove();
-        new Notice(`已移除 ${kw}`);
-      });
+      void applyAndRefresh(
+        (fm) => {
+          const target = kw.replace(/^#/, '');
+          fm.关键词 = asStringList(fm.关键词).filter((k) => k.replace(/^#/, '') !== target);
+        },
+        `已移除 ${kw}`,
+      );
     });
     mid.appendChild(kwPill);
   }
@@ -613,14 +629,15 @@ function renderMetadataPillCard(
       addKwBtn.style.display = '';
       if (!raw) return;
       const formatted = `#${raw}`;
-      void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
-        const list = asStringList(fm.关键词);
-        if (!list.some((k) => k.replace(/^#/, '') === raw)) {
-          fm.关键词 = [...list, formatted];
-        }
-      }).then(() => {
-        new Notice(`已添加关键词：${formatted}`);
-      });
+      void applyAndRefresh(
+        (fm) => {
+          const list = asStringList(fm.关键词);
+          if (!list.some((k) => k.replace(/^#/, '') === raw)) {
+            fm.关键词 = [...list, formatted];
+          }
+        },
+        `已添加关键词：${formatted}`,
+      );
     };
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -774,12 +791,13 @@ function renderMetadataPillCard(
           .setTitle(`${score} 星  ${stars}`)
           .setChecked(rawRatingScore === String(score))
           .onClick(() => {
-            void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
-              fm.评分 = score;
-              fm.评分_显示 = `#${stars}`;
-            }).then(() => {
-              new Notice(`评分已更新为：${stars}`);
-            });
+            void applyAndRefresh(
+              (fm) => {
+                fm.评分 = score;
+                fm.评分_显示 = `#${stars}`;
+              },
+              `评分已更新为：${stars}`,
+            );
           }),
       );
     }
@@ -787,10 +805,10 @@ function renderMetadataPillCard(
       menu.addSeparator();
       menu.addItem((item) =>
         item.setTitle('清除评分').onClick(() => {
-          void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+          void applyAndRefresh((fm) => {
             fm.评分 = '';
             fm.评分_显示 = '';
-          });
+          }, '已清除评分');
         }),
       );
     }
@@ -798,14 +816,10 @@ function renderMetadataPillCard(
   });
   if (model.ratingLabel) {
     attachMiniRemoveX(ratingPill, '清除评分', () => {
-      void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+      void applyAndRefresh((fm) => {
         fm.评分 = '';
         fm.评分_显示 = '';
-      }).then(() => {
-        ratingPill.textContent = '☆ 评分';
-        ratingPill.className = 'kf-pill is-add is-clickable';
-        new Notice('已清除评分');
-      });
+      }, '已清除评分');
     });
   }
   bottomRight.appendChild(ratingPill);
@@ -829,10 +843,8 @@ export function registerMetadataPills(plugin: FeishuSyncPlugin): void {
     const model = buildMetadataPillModel(cache.frontmatter, ctx.sourcePath);
     if (!model.longCode && !model.tagLabel && model.keywords.length === 0) return;
 
-    const rawTagValue = asString(cache.frontmatter.标签);
-    const rawRatingScore = asString(cache.frontmatter.评分);
     for (const callout of callouts) {
-      callout.replaceWith(renderMetadataPillCard(plugin, ctx.sourcePath, model, rawTagValue, rawRatingScore));
+      callout.replaceWith(renderMetadataPillCard(plugin, ctx.sourcePath, cache.frontmatter));
     }
   });
 }
