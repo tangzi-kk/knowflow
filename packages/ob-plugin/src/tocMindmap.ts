@@ -4,11 +4,13 @@ import type FeishuSyncPlugin from './main.js';
 export interface HeadingEntry {
   level: number;
   text: string;
+  line: number;
 }
 
 export interface MindmapTreeNode {
   text: string;
   level: number;
+  line?: number;
   children: MindmapTreeNode[];
 }
 
@@ -22,15 +24,24 @@ export interface LaidOutNode {
   parent?: LaidOutNode;
 }
 
-/** 从 Markdown 正文提取标题（自动跳过 YAML Frontmatter 与代码块）。 */
+/** 从 Markdown 正文提取标题（自动跳过 YAML Frontmatter 与代码块，保留精确行号）。 */
 export function extractHeadingsFromMarkdown(markdown: string): HeadingEntry[] {
-  const withoutYaml = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
-  const lines = withoutYaml.split(/\r?\n/);
+  const lines = markdown.split(/\r?\n/);
   const headings: HeadingEntry[] = [];
   let inFence = false;
+  let startLine = 0;
 
-  for (const line of lines) {
-    const cleanLine = line.replace(/^\s*(?:>\s*)+/, '');
+  if (lines[0]?.trim() === '---') {
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i].trim() === '---') {
+        startLine = i + 1;
+        break;
+      }
+    }
+  }
+
+  for (let i = startLine; i < lines.length; i++) {
+    const cleanLine = lines[i].replace(/^\s*(?:>\s*)+/, '');
     if (/^\s*(?:```|~~~)/.test(cleanLine)) {
       inFence = !inFence;
       continue;
@@ -44,7 +55,7 @@ export function extractHeadingsFromMarkdown(markdown: string): HeadingEntry[] {
       .replace(/[*_`~]/g, '')
       .trim();
     if (text) {
-      headings.push({ level: match[1].length, text });
+      headings.push({ level: match[1].length, text, line: i });
     }
   }
   return headings;
@@ -63,6 +74,7 @@ export function buildHeadingTree(rootTitle: string, headings: HeadingEntry[]): M
     const node: MindmapTreeNode = {
       text: item.text,
       level: item.level,
+      line: item.line,
       children: [],
     };
     while (stack.length > 1 && stack[stack.length - 1].level >= item.level) {
@@ -183,9 +195,10 @@ export function renderMindmapSvg(root: MindmapTreeNode): string {
   for (const item of nodes) {
     const label = escapeXml(truncateLabel(item.node.text));
     const fullTitle = escapeXml(item.node.text);
+    const lineAttr = typeof item.node.line === 'number' ? ` data-line="${item.node.line}"` : '';
     const levelClass = item.depth === 0 ? 'kf-toc-mm-root' : `kf-toc-mm-l${Math.min(item.node.level, 4)}`;
     parts.push(
-      `<g class="kf-toc-mm-node ${levelClass}" data-heading="${fullTitle}">`
+      `<g class="kf-toc-mm-node ${levelClass}" data-heading="${fullTitle}"${lineAttr}>`
       + `<title>${fullTitle}</title>`
       + `<rect x="${item.x}" y="${item.y}" width="${item.width}" height="${item.height}" rx="5" ry="5" />`
       + `<text x="${item.x + 8}" y="${item.y + 15}">${label}</text>`
@@ -218,31 +231,63 @@ async function resolveFileHeadings(plugin: FeishuSyncPlugin, sourcePath: string)
   if (cache?.headings && cache.headings.length > 0) {
     return {
       title,
-      headings: cache.headings.map((h) => ({ level: h.level, text: h.heading.trim() })).filter((h) => h.text),
+      headings: cache.headings
+        .map((h) => ({ level: h.level, text: h.heading.trim(), line: h.position.start.line }))
+        .filter((h) => h.text),
     };
   }
   return { title, headings: [] };
 }
 
-function navigateToHeading(plugin: FeishuSyncPlugin, sourcePath: string, headingText: string): void {
-  const view = plugin.app.workspace.getActiveViewOfType(MarkdownView);
-  if (view?.file?.path === sourcePath) {
+function navigateToHeading(
+  plugin: FeishuSyncPlugin,
+  sourcePath: string,
+  headingText: string,
+  line?: number,
+): void {
+  const normalizedTarget = headingText.replace(/\s+/g, ' ').trim();
+  const leaves = plugin.app.workspace.getLeavesOfType('markdown');
+  const matchingLeaf = leaves.find((leaf) => {
+    const view = leaf.view;
+    return view instanceof MarkdownView && view.file?.path === sourcePath;
+  });
+  const activeView = plugin.app.workspace.getActiveViewOfType(MarkdownView);
+  const view = (activeView?.file?.path === sourcePath ? activeView : matchingLeaf?.view) as MarkdownView | undefined;
+
+  if (view) {
     const container = view.previewMode?.containerEl;
     const headingEls = container?.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6');
     if (headingEls) {
       for (const el of Array.from(headingEls)) {
         const text = (el.dataset.heading || el.textContent || '').replace(/\s+/g, ' ').trim();
-        if (text === headingText.replace(/\s+/g, ' ').trim()) {
+        if (text === normalizedTarget) {
           el.scrollIntoView({ behavior: 'smooth', block: 'start' });
           return;
         }
       }
     }
+    if (typeof line === 'number') {
+      const preview = view.previewMode as unknown as {
+        applyScroll?: (line: number) => void;
+        renderer?: { applyScroll?: (line: number) => void };
+      };
+      if (typeof preview?.applyScroll === 'function') {
+        preview.applyScroll(line);
+        return;
+      }
+      if (typeof preview?.renderer?.applyScroll === 'function') {
+        preview.renderer.applyScroll(line);
+        return;
+      }
+      view.setEphemeralState({ line });
+      return;
+    }
   }
+
   const file = plugin.app.vault.getAbstractFileByPath(sourcePath);
   if (file instanceof TFile) {
     void plugin.app.workspace.getLeaf(false).openFile(file, {
-      eState: { subpath: `#${headingText}` },
+      eState: typeof line === 'number' ? { line } : { subpath: `#${headingText}` },
     });
   }
 }
@@ -333,8 +378,10 @@ export function registerTocMindmap(plugin: FeishuSyncPlugin): void {
             row.className = 'kf-toc-outline-item';
             row.style.paddingLeft = `${10 + (h.level - minLevel) * 16}px`;
             row.textContent = h.text;
-            row.addEventListener('click', () => {
-              navigateToHeading(plugin, ctx.sourcePath, h.text);
+            row.addEventListener('click', (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              navigateToHeading(plugin, ctx.sourcePath, h.text, h.line);
             });
             list.appendChild(row);
           }
@@ -346,8 +393,12 @@ export function registerTocMindmap(plugin: FeishuSyncPlugin): void {
           wrap.querySelectorAll<SVGGElement>('.kf-toc-mm-node').forEach((nodeEl) => {
             const targetHeading = nodeEl.dataset.heading;
             if (!targetHeading || nodeEl.classList.contains('kf-toc-mm-root')) return;
-            nodeEl.addEventListener('click', () => {
-              navigateToHeading(plugin, ctx.sourcePath, targetHeading);
+            const rawLine = nodeEl.dataset.line;
+            const line = rawLine !== undefined ? Number(rawLine) : undefined;
+            nodeEl.addEventListener('click', (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              navigateToHeading(plugin, ctx.sourcePath, targetHeading, Number.isFinite(line) ? line : undefined);
             });
           });
           body.appendChild(wrap);

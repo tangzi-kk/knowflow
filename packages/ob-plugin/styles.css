@@ -1066,6 +1066,7 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 
 .kf-toc-mm-node {
   cursor: pointer;
+  pointer-events: all;
 }
 
 .kf-toc-mm-node rect {

@@ -55,13 +55,14 @@ title: 测试文档
 >> ### 2.1 分栏子标题`;
 
   const headings = extractHeadingsFromMarkdown(md);
-  assert.deepEqual(headings, [
+  assert.deepEqual(headings.map(({ level, text }) => ({ level, text })), [
     { level: 1, text: '一、总览' },
     { level: 2, text: '1.1 显示名' },
     { level: 3, text: '加粗小节' },
     { level: 2, text: '二、左右分栏标题' },
     { level: 3, text: '2.1 分栏子标题' },
   ]);
+  assert.ok(headings.every((h) => typeof h.line === 'number' && h.line > 0));
 });
 
 test('buildHeadingTree and renderMindmapSvg create nested nodes and edges', () => {
