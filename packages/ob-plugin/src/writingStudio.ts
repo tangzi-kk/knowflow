@@ -702,17 +702,18 @@ export function registerWritingStudio(plugin: FeishuSyncPlugin): void {
       pop.appendChild(actRow);
     };
     render();
-    const rect = anchorBtn.getBoundingClientRect();
-    pop.style.top = `${rect.bottom + 8}px`;
-    pop.style.right = `${Math.max(12, window.innerWidth - rect.right)}px`;
+    pop.style.zIndex = "9999";
     document.body.appendChild(pop);
+    const rect = anchorBtn.getBoundingClientRect();
+    pop.style.top = `${Math.round(rect.bottom + 8)}px`;
+    pop.style.right = `${Math.max(12, Math.round(window.innerWidth - rect.right))}px`;
     const closeOnOutside = (e) => {
       if (!pop.contains(e.target) && e.target !== anchorBtn && !anchorBtn.contains(e.target)) {
         pop.remove();
-        document.removeEventListener("click", closeOnOutside, true);
+        document.removeEventListener("mousedown", closeOnOutside, true);
       }
     };
-    setTimeout(() => document.addEventListener("click", closeOnOutside, true), 0);
+    setTimeout(() => document.addEventListener("mousedown", closeOnOutside, true), 0);
   };
   const toggleZen = () => {
     const active = document.body.classList.toggle("metion-zen-mode");
@@ -935,6 +936,7 @@ export function registerWritingStudio(plugin: FeishuSyncPlugin): void {
         obsidian.setIcon(btn, def.icon);
         btn.addEventListener("click", (e) => {
           e.preventDefault();
+          e.stopPropagation();
           def.fn(btn);
         });
         actionsEl.insertBefore(btn, anchor);

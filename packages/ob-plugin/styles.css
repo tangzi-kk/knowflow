@@ -209,6 +209,8 @@ body.kf-nocturne-3d-active .view-header,
 body.kf-nocturne-3d-active .workspace-tab-header-container {
   background: transparent !important;
   border-bottom: none !important;
+  position: relative !important;
+  z-index: 25 !important;
 }
 
 body.kf-nocturne-3d-active .workspace-split.mod-root > .workspace-tabs {
