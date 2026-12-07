@@ -113,6 +113,47 @@ export function buildMetadataPillModel(
   };
 }
 
+function openObsidianTagSearch(plugin: FeishuSyncPlugin, rawTag: string): void {
+  const cleanTag = rawTag.trim().replace(/^#/, '');
+  if (!cleanTag) return;
+  const query = `tag:#${cleanTag}`;
+  const internalPlugins = (plugin.app as unknown as {
+    internalPlugins?: {
+      getPluginById?: (id: string) => {
+        instance?: { openGlobalSearch?: (q: string) => void };
+      };
+    };
+  }).internalPlugins;
+  const searchPlugin = internalPlugins?.getPluginById?.('global-search')?.instance;
+  if (typeof searchPlugin?.openGlobalSearch === 'function') {
+    searchPlugin.openGlobalSearch(query);
+    return;
+  }
+  void navigator.clipboard?.writeText(`#${cleanTag}`).then(() => {
+    new Notice(`已复制标签：#${cleanTag}`);
+  });
+}
+
+function createClickableTagPill(
+  plugin: FeishuSyncPlugin,
+  displayText: string,
+  searchTag: string,
+  className: string,
+): HTMLAnchorElement {
+  const cleanSearch = searchTag.trim().replace(/^#/, '');
+  const a = document.createElement('a');
+  a.className = `tag kf-pill ${className} is-clickable`;
+  a.href = `#${cleanSearch}`;
+  a.textContent = displayText;
+  a.title = `点击在 Obsidian 中检索标签 #${cleanSearch}`;
+  a.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openObsidianTagSearch(plugin, cleanSearch);
+  });
+  return a;
+}
+
 function createPill(text: string, className = ''): HTMLSpanElement {
   const span = document.createElement('span');
   span.className = className ? `kf-pill ${className}` : 'kf-pill';
@@ -120,7 +161,11 @@ function createPill(text: string, className = ''): HTMLSpanElement {
   return span;
 }
 
-function renderMetadataPillCard(model: MetadataPillViewModel): HTMLElement {
+function renderMetadataPillCard(
+  plugin: FeishuSyncPlugin,
+  model: MetadataPillViewModel,
+  rawTagValue: string,
+): HTMLElement {
   const card = document.createElement('div');
   card.className = 'kf-meta-pill-card';
 
@@ -165,12 +210,12 @@ function renderMetadataPillCard(model: MetadataPillViewModel): HTMLElement {
   top.append(topLeft, topCenter, topRight);
   card.appendChild(top);
 
-  // 中间行：关键词胶囊
+  // 中间行：关键词胶囊（可点击调用 Obsidian 标签检索）
   if (model.keywords.length > 0) {
     const mid = document.createElement('div');
     mid.className = 'kf-meta-mid';
     for (const kw of model.keywords) {
-      mid.appendChild(createPill(kw, 'is-blue'));
+      mid.appendChild(createClickableTagPill(plugin, kw, kw, 'is-blue'));
     }
     card.appendChild(mid);
   }
@@ -263,7 +308,9 @@ function renderMetadataPillCard(model: MetadataPillViewModel): HTMLElement {
   const bottomRight = document.createElement('div');
   bottomRight.className = 'kf-bottom-right';
   if (model.tagLabel) {
-    bottomRight.appendChild(createPill(model.tagLabel, 'is-purple'));
+    bottomRight.appendChild(
+      createClickableTagPill(plugin, model.tagLabel, rawTagValue || model.tagLabel, 'is-purple'),
+    );
   }
   if (model.ratingLabel) {
     bottomRight.appendChild(createPill(model.ratingLabel, 'is-amber'));
@@ -288,8 +335,9 @@ export function registerMetadataPills(plugin: FeishuSyncPlugin): void {
     const model = buildMetadataPillModel(cache.frontmatter, ctx.sourcePath);
     if (!model.longCode && !model.tagLabel && model.keywords.length === 0) return;
 
+    const rawTagValue = asString(cache.frontmatter.标签);
     for (const callout of callouts) {
-      callout.replaceWith(renderMetadataPillCard(model));
+      callout.replaceWith(renderMetadataPillCard(plugin, model, rawTagValue));
     }
   });
 }
