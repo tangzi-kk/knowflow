@@ -1,11 +1,21 @@
-import { Notice, TFile } from 'obsidian';
+import { Menu, Notice, TFile } from 'obsidian';
 import { TAG_NAMES, type Tag } from '@sync/shared';
 import type FeishuSyncPlugin from './main.js';
+import { openTagAssignmentPanel } from './encodingUi.js';
+
+export type StatusTone = 'blue' | 'amber' | 'purple' | 'green' | 'red';
+
+export interface StatusVisual {
+  tone: StatusTone;
+  label: string;
+  desc: string;
+}
 
 export interface MetadataPillViewModel {
   longCode: string;
   date: string;
   statusText: string;
+  statusVisual: StatusVisual;
   isValidStatus: boolean;
   people: string[];
   keywords: string[];
@@ -15,7 +25,39 @@ export interface MetadataPillViewModel {
   ratingLabel: string;
 }
 
+export const STATUS_OPTIONS: Array<{ value: string; icon: string; tone: StatusTone; desc: string }> = [
+  { value: '收集', icon: '🔵', tone: 'blue', desc: '新采集、待筛选' },
+  { value: '整理中', icon: '🟡', tone: 'amber', desc: '加工整理中' },
+  { value: '已消化', icon: '🟣', tone: 'purple', desc: '已吸收沉淀' },
+  { value: '应用中', icon: '🟢', tone: 'green', desc: '现行使用中' },
+  { value: '有效', icon: '🟢', tone: 'green', desc: '现行有效规范' },
+  { value: '已归档', icon: '🔴', tone: 'red', desc: '已归档/停用' },
+];
+
+export const TEAM_PARTNERS: Array<{ name: string; role: string }> = [
+  { name: '@时伴', role: '总调度与时间记录' },
+  { name: '@知伴', role: '知识管理与归档' },
+  { name: '@码伴', role: '代码工程与调试' },
+  { name: '@谋伴', role: '目标规划与复盘' },
+  { name: '@财伴', role: '财务与资产核算' },
+  { name: '@创伴', role: '内容创作与文案' },
+  { name: '@运伴', role: '运营增长与分析' },
+  { name: '@效伴', role: '效率与系统自动化' },
+];
+
 const INVALID_STATUS_RE = /(?:无效|停用|已归档|废弃|删除|草稿|失败|失效)/;
+
+export function resolveStatusVisual(statusText: string): StatusVisual {
+  const s = statusText.trim() || '有效';
+  const matched = STATUS_OPTIONS.find((opt) => s.includes(opt.value));
+  if (matched) {
+    return { tone: matched.tone, label: s, desc: matched.desc };
+  }
+  if (INVALID_STATUS_RE.test(s)) {
+    return { tone: 'red', label: s, desc: '已停用或归档' };
+  }
+  return { tone: 'green', label: s, desc: '正常状态' };
+}
 
 function asString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : String(value ?? '').trim();
@@ -44,7 +86,6 @@ export function stripEncodingFromPath(rawPath: string): string {
       .replace(/^[SXLZQJD]\d{2,}(?:\.[a-z]\d+(?:[a-z]\d+)*)?\s*·\s*/i, '')
       .replace(/^\d{2}_\d{4}_[SXLZQJD]_\d{2}_[a-z]\d+(?:[a-z]\d+)*\s*/i, '');
   }
-  // 去掉最后一段文档文件名，并剥离目录段中的编码前缀
   return segments
     .slice(0, -1)
     .map((seg) => seg.replace(/^[SXLZQJD]\d{2,}(?:\s*[·.]\s*[a-z]\d+(?:[a-z]\d+)*)?\s*·\s*/i, ''))
@@ -86,7 +127,8 @@ export function buildMetadataPillModel(
   const longCode = asString(fm.编码);
   const date = asString(fm.日期);
   const statusText = asString(fm.状态) || '有效';
-  const isValidStatus = !INVALID_STATUS_RE.test(statusText);
+  const statusVisual = resolveStatusVisual(statusText);
+  const isValidStatus = statusVisual.tone !== 'red';
   const people = asStringList(fm.关联人物).map((p) => (p.startsWith('@') ? p : `@${p}`));
   const keywords = asStringList(fm.关键词).map((k) => (k.startsWith('#') ? k : `#${k}`));
   const rawSource = asString(fm.输入) || asString(fm.来源) || fallbackPath;
@@ -103,6 +145,7 @@ export function buildMetadataPillModel(
     longCode,
     date,
     statusText,
+    statusVisual,
     isValidStatus,
     people,
     keywords,
@@ -150,7 +193,7 @@ function createClickableTagPill(
   a.className = `tag kf-pill ${className} is-clickable`;
   a.href = `#${cleanSearch}`;
   a.textContent = displayText;
-  a.title = `点击在 Obsidian 中检索标签 #${cleanSearch}`;
+  a.title = `左键检索 #${cleanSearch}；右键移除`;
   a.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -166,8 +209,42 @@ function createPill(text: string, className = ''): HTMLSpanElement {
   return span;
 }
 
+function attachInstantTooltip(target: HTMLElement, getText: () => string): void {
+  let tip: HTMLDivElement | undefined;
+  const show = (): void => {
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.className = 'kf-instant-tip';
+    }
+    tip.textContent = getText();
+    if (!tip.isConnected) document.body.appendChild(tip);
+    const rect = target.getBoundingClientRect();
+    tip.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - 240))}px`;
+    tip.style.top = `${rect.bottom + 6}px`;
+  };
+  const hide = (): void => {
+    tip?.remove();
+  };
+  target.addEventListener('mouseenter', show);
+  target.addEventListener('mouseleave', hide);
+  target.addEventListener('click', hide);
+}
+
+async function updateNoteFrontmatter(
+  plugin: FeishuSyncPlugin,
+  sourcePath: string,
+  mutator: (fm: Record<string, unknown>) => void,
+): Promise<void> {
+  const file = plugin.app.vault.getAbstractFileByPath(sourcePath);
+  if (!(file instanceof TFile)) return;
+  await plugin.app.fileManager.processFrontMatter(file, (fm) => {
+    mutator(fm as Record<string, unknown>);
+  });
+}
+
 function renderMetadataPillCard(
   plugin: FeishuSyncPlugin,
+  sourcePath: string,
   model: MetadataPillViewModel,
   rawTagValue: string,
   rawRatingScore: string,
@@ -213,41 +290,177 @@ function renderMetadataPillCard(
 
   const topRight = document.createElement('div');
   topRight.className = 'kf-top-right';
+
+  // 状态圆点（5 色区分 + 即时悬停提示 + 点击菜单切换）
   const dot = document.createElement('span');
-  dot.className = model.isValidStatus ? 'kf-status-dot' : 'kf-status-dot is-invalid';
-  dot.title = `状态：${model.statusText}（点击检索同状态文档）`;
-  dot.style.cursor = 'pointer';
+  dot.className = `kf-status-dot is-tone-${model.statusVisual.tone}`;
+  attachInstantTooltip(dot, () => `状态：${model.statusVisual.label} · ${model.statusVisual.desc}（点击切换）`);
   dot.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    openObsidianSearchQuery(plugin, `["状态":"${model.statusText}"]`, model.statusText);
+    const menu = new Menu();
+    menu.addItem((item) =>
+      item
+        .setTitle(`🔍 检索「${model.statusVisual.label}」文档`)
+        .onClick(() => openObsidianSearchQuery(plugin, `["状态":"${model.statusVisual.label}"]`, model.statusVisual.label)),
+    );
+    menu.addSeparator();
+    for (const opt of STATUS_OPTIONS) {
+      menu.addItem((item) =>
+        item
+          .setTitle(`${opt.icon} ${opt.value} · ${opt.desc}`)
+          .setChecked(model.statusVisual.label === opt.value)
+          .onClick(() => {
+            void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+              fm.状态 = opt.value;
+            }).then(() => {
+              new Notice(`状态已更新为：${opt.value}`);
+            });
+          }),
+      );
+    }
+    menu.showAtMouseEvent(event);
   });
   topRight.appendChild(dot);
+
+  const openPartnerMenu = (event: MouseEvent, focusedPerson?: string): void => {
+    const menu = new Menu();
+    if (focusedPerson) {
+      menu.addItem((item) =>
+        item
+          .setTitle(`🔍 检索 ${focusedPerson} 关联文档`)
+          .onClick(() => openObsidianSearchQuery(plugin, `["关联人物":"${focusedPerson}"]`, focusedPerson)),
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle(`📋 复制协同派单指令（${focusedPerson}）`)
+          .onClick(() => {
+            const docName = sourcePath.split('/').pop()?.replace(/\.md$/i, '') ?? sourcePath;
+            const codeHint = model.longCode ? `（${model.longCode}）` : '';
+            const cmd = `请 ${focusedPerson} 处理文档 [[${docName}]]${codeHint}`;
+            void navigator.clipboard?.writeText(cmd).then(() => {
+              new Notice(`已复制协同指令：${cmd}`);
+            });
+          }),
+      );
+      menu.addSeparator();
+    }
+    for (const partner of TEAM_PARTNERS) {
+      const selected = model.people.includes(partner.name);
+      menu.addItem((item) =>
+        item
+          .setTitle(`${partner.name} · ${partner.role}`)
+          .setChecked(selected)
+          .onClick(() => {
+            void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+              const current = asStringList(fm.关联人物).map((p) => (p.startsWith('@') ? p : `@${p}`));
+              const next = selected
+                ? current.filter((p) => p !== partner.name)
+                : [...new Set([...current, partner.name])];
+              fm.关联人物 = next;
+            }).then(() => {
+              new Notice(selected ? `已移除 ${partner.name}` : `已添加 ${partner.name}`);
+            });
+          }),
+      );
+    }
+    menu.showAtMouseEvent(event);
+  };
+
   for (const person of model.people) {
     const personPill = createPill(person, 'is-clickable');
-    personPill.title = `点击检索 ${person} 关联文档`;
+    const meta = TEAM_PARTNERS.find((p) => p.name === person);
+    attachInstantTooltip(personPill, () => (meta ? `${person} · ${meta.role}（点击检索/派单）` : `${person}（点击操作）`));
     personPill.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      openObsidianSearchQuery(plugin, `["关联人物":"${person}"]`, person);
+      openPartnerMenu(event, person);
     });
     topRight.appendChild(personPill);
   }
 
+  const addPersonBtn = createPill('+@', 'is-add is-clickable');
+  addPersonBtn.title = '添加或管理协同伙伴';
+  addPersonBtn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openPartnerMenu(event);
+  });
+  topRight.appendChild(addPersonBtn);
+
   top.append(topLeft, topCenter, topRight);
   card.appendChild(top);
 
-  // 中间行：关键词胶囊（可点击调用 Obsidian 标签检索）
-  if (model.keywords.length > 0) {
-    const mid = document.createElement('div');
-    mid.className = 'kf-meta-mid';
-    for (const kw of model.keywords) {
-      mid.appendChild(createClickableTagPill(plugin, kw, kw, 'is-blue'));
-    }
-    card.appendChild(mid);
+  // 中间行：关键词胶囊（左键检索 / 右键移除 / + 新增）
+  const mid = document.createElement('div');
+  mid.className = 'kf-meta-mid';
+  for (const kw of model.keywords) {
+    const kwPill = createClickableTagPill(plugin, kw, kw, 'is-blue');
+    kwPill.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const menu = new Menu();
+      menu.addItem((item) =>
+        item.setTitle(`🔍 检索 ${kw}`).onClick(() => openObsidianTagSearch(plugin, kw)),
+      );
+      menu.addItem((item) =>
+        item.setTitle(`🗑️ 移除 ${kw}`).onClick(() => {
+          void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+            const target = kw.replace(/^#/, '');
+            fm.关键词 = asStringList(fm.关键词).filter((k) => k.replace(/^#/, '') !== target);
+          });
+        }),
+      );
+      menu.showAtMouseEvent(event);
+    });
+    mid.appendChild(kwPill);
   }
 
-  // 分隔线 + 底栏：左下角(路径，不显示编码) | 右下角(标签 + 评分)
+  const addKwBtn = createPill('+ 标签', 'is-add is-clickable');
+  addKwBtn.title = '新增关键词标签';
+  addKwBtn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (mid.querySelector('.kf-inline-input')) return;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'kf-inline-input';
+    input.placeholder = '输入关键词回车';
+    const commit = (): void => {
+      const raw = input.value.trim().replace(/^#/, '');
+      input.remove();
+      addKwBtn.style.display = '';
+      if (!raw) return;
+      const formatted = `#${raw}`;
+      void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+        const list = asStringList(fm.关键词);
+        if (!list.some((k) => k.replace(/^#/, '') === raw)) {
+          fm.关键词 = [...list, formatted];
+        }
+      }).then(() => {
+        new Notice(`已添加关键词：${formatted}`);
+      });
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commit();
+      } else if (e.key === 'Escape') {
+        input.remove();
+        addKwBtn.style.display = '';
+      }
+    });
+    input.addEventListener('blur', () => {
+      if (input.isConnected) commit();
+    });
+    addKwBtn.style.display = 'none';
+    mid.appendChild(input);
+    input.focus();
+  });
+  mid.appendChild(addKwBtn);
+  card.appendChild(mid);
+
+  // 分隔线 + 底栏：左下角(路径，悬停向下浮出完整路径) | 右下角(标签 + 评分)
   const divider = document.createElement('div');
   divider.className = 'kf-meta-divider';
   card.appendChild(divider);
@@ -312,11 +525,8 @@ function renderMetadataPillCard(
       event.preventDefault();
       event.stopPropagation();
       pinned = !pinned;
-      if (pinned) {
-        showPopover();
-      } else {
-        hidePopover(true);
-      }
+      if (pinned) showPopover();
+      else hidePopover(true);
       void navigator.clipboard?.writeText(model.cleanPath).then(() => {
         new Notice(`已复制路径：${model.cleanPath}`);
       });
@@ -335,23 +545,77 @@ function renderMetadataPillCard(
   const bottomRight = document.createElement('div');
   bottomRight.className = 'kf-bottom-right';
   if (model.tagLabel) {
-    bottomRight.appendChild(
-      createClickableTagPill(plugin, model.tagLabel, rawTagValue || model.tagLabel, 'is-purple'),
-    );
-  }
-  if (model.ratingLabel) {
-    const ratingPill = createPill(model.ratingLabel, 'is-amber is-clickable');
-    ratingPill.title = `点击检索同评分文档：${model.ratingLabel}`;
-    ratingPill.addEventListener('click', (event) => {
+    const tagPill = createPill(model.tagLabel, 'is-purple is-clickable');
+    tagPill.title = '点击检索或修改标签';
+    tagPill.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      const query = rawRatingScore
-        ? `["评分":${rawRatingScore}]`
-        : `tag:#${model.ratingLabel.replace(/^#/, '')}`;
-      openObsidianSearchQuery(plugin, query, model.ratingLabel);
+      const menu = new Menu();
+      menu.addItem((item) =>
+        item
+          .setTitle(`🔍 检索「${model.tagLabel}」文档`)
+          .onClick(() => openObsidianTagSearch(plugin, rawTagValue || model.tagLabel)),
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle('🏷️ 修改标签与编码…')
+          .onClick(() => void openTagAssignmentPanel(plugin, [sourcePath], 'file')),
+      );
+      menu.showAtMouseEvent(event);
     });
-    bottomRight.appendChild(ratingPill);
+    bottomRight.appendChild(tagPill);
   }
+
+  const ratingText = model.ratingLabel || '☆ 评分';
+  const ratingPill = createPill(ratingText, model.ratingLabel ? 'is-amber is-clickable' : 'is-add is-clickable');
+  ratingPill.title = '点击修改评分或检索同评分文档';
+  ratingPill.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const menu = new Menu();
+    if (model.ratingLabel) {
+      menu.addItem((item) =>
+        item
+          .setTitle(`🔍 检索同评分文档（${model.ratingLabel}）`)
+          .onClick(() => {
+            const query = rawRatingScore
+              ? `["评分":${rawRatingScore}]`
+              : `tag:#${model.ratingLabel.replace(/^#/, '')}`;
+            openObsidianSearchQuery(plugin, query, model.ratingLabel);
+          }),
+      );
+      menu.addSeparator();
+    }
+    for (let score = 1; score <= 5; score++) {
+      const stars = '🌟'.repeat(score);
+      menu.addItem((item) =>
+        item
+          .setTitle(`${score} 星  ${stars}`)
+          .setChecked(rawRatingScore === String(score))
+          .onClick(() => {
+            void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+              fm.评分 = score;
+              fm.评分_显示 = `#${stars}`;
+            }).then(() => {
+              new Notice(`评分已更新为：${stars}`);
+            });
+          }),
+      );
+    }
+    if (model.ratingLabel) {
+      menu.addSeparator();
+      menu.addItem((item) =>
+        item.setTitle('清除评分').onClick(() => {
+          void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+            fm.评分 = '';
+            fm.评分_显示 = '';
+          });
+        }),
+      );
+    }
+    menu.showAtMouseEvent(event);
+  });
+  bottomRight.appendChild(ratingPill);
 
   footer.append(bottomLeft, bottomRight);
   card.appendChild(footer);
@@ -375,7 +639,7 @@ export function registerMetadataPills(plugin: FeishuSyncPlugin): void {
     const rawTagValue = asString(cache.frontmatter.标签);
     const rawRatingScore = asString(cache.frontmatter.评分);
     for (const callout of callouts) {
-      callout.replaceWith(renderMetadataPillCard(plugin, model, rawTagValue, rawRatingScore));
+      callout.replaceWith(renderMetadataPillCard(plugin, ctx.sourcePath, model, rawTagValue, rawRatingScore));
     }
   });
 }
