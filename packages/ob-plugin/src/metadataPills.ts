@@ -186,22 +186,43 @@ function renderMetadataPillCard(model: MetadataPillViewModel): HTMLElement {
   const bottomLeft = document.createElement('div');
   bottomLeft.className = 'kf-bottom-left';
   if (model.cleanPath) {
+    const anchor = document.createElement('div');
+    anchor.className = 'kf-path-anchor';
+
     const pathBtn = document.createElement('button');
     pathBtn.type = 'button';
     pathBtn.className = 'kf-meta-path-btn';
-    const shortLabel = `📂 ${model.shortPath || model.cleanPath}`;
-    const fullLabel = `📂 ${model.cleanPath}`;
-    let expanded = false;
-    pathBtn.textContent = shortLabel;
-    pathBtn.title = `点击展开完整路径（单行滚动）：${model.cleanPath}`;
+    pathBtn.textContent = `📂 ${model.shortPath || model.cleanPath}`;
+
+    const popover = document.createElement('div');
+    popover.className = 'kf-path-popover';
+    const parts = model.cleanPath.split(' / ').filter(Boolean);
+    const displayParts = parts.length > 4
+      ? [parts[0], '…', parts[parts.length - 2], parts[parts.length - 1]]
+      : parts;
+    displayParts.forEach((part, index) => {
+      if (index > 0) {
+        const sep = document.createElement('span');
+        sep.className = 'kf-crumb-sep';
+        sep.textContent = '›';
+        popover.appendChild(sep);
+      }
+      const crumb = document.createElement(index === displayParts.length - 1 ? 'strong' : 'span');
+      crumb.textContent = part;
+      popover.appendChild(crumb);
+    });
+
     pathBtn.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      expanded = !expanded;
-      pathBtn.classList.toggle('is-expanded', expanded);
-      pathBtn.textContent = expanded ? fullLabel : shortLabel;
+      anchor.classList.toggle('is-open');
+      void navigator.clipboard?.writeText(model.cleanPath).then(() => {
+        new Notice(`已复制路径：${model.cleanPath}`);
+      });
     });
-    bottomLeft.appendChild(pathBtn);
+
+    anchor.append(pathBtn, popover);
+    bottomLeft.appendChild(anchor);
   }
 
   const bottomRight = document.createElement('div');
