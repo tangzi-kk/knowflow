@@ -1,0 +1,372 @@
+import { MarkdownView, TFile } from 'obsidian';
+import type FeishuSyncPlugin from './main.js';
+
+export interface HeadingEntry {
+  level: number;
+  text: string;
+}
+
+export interface MindmapTreeNode {
+  text: string;
+  level: number;
+  children: MindmapTreeNode[];
+}
+
+export interface LaidOutNode {
+  node: MindmapTreeNode;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  depth: number;
+  parent?: LaidOutNode;
+}
+
+/** 从 Markdown 正文提取标题（自动跳过 YAML Frontmatter 与代码块）。 */
+export function extractHeadingsFromMarkdown(markdown: string): HeadingEntry[] {
+  const withoutYaml = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
+  const lines = withoutYaml.split(/\r?\n/);
+  const headings: HeadingEntry[] = [];
+  let inFence = false;
+
+  for (const line of lines) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const match = line.match(/^(#{1,6})\s+(.+?)\s*#*$/);
+    if (!match) continue;
+    const text = match[2]
+      .replace(/\[\[([^|\]]+\|)?([^\]]+)\]\]/g, '$2')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[*_`~]/g, '')
+      .trim();
+    if (text) {
+      headings.push({ level: match[1].length, text });
+    }
+  }
+  return headings;
+}
+
+/** 将扁平标题序列构造成嵌套层级树。 */
+export function buildHeadingTree(rootTitle: string, headings: HeadingEntry[]): MindmapTreeNode {
+  const root: MindmapTreeNode = {
+    text: rootTitle || '文档导图',
+    level: 0,
+    children: [],
+  };
+  const stack: MindmapTreeNode[] = [root];
+
+  for (const item of headings) {
+    const node: MindmapTreeNode = {
+      text: item.text,
+      level: item.level,
+      children: [],
+    };
+    while (stack.length > 1 && stack[stack.length - 1].level >= item.level) {
+      stack.pop();
+    }
+    stack[stack.length - 1].children.push(node);
+    stack.push(node);
+  }
+  return root;
+}
+
+function measureNodeWidth(text: string): number {
+  let units = 0;
+  for (const ch of text) {
+    units += ch.charCodeAt(0) > 127 ? 13 : 7.5;
+  }
+  return Math.min(220, Math.max(76, Math.round(units + 24)));
+}
+
+function truncateLabel(text: string, maxChars = 16): string {
+  return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
+}
+
+/** 为横向思维导图计算所有节点的无重叠坐标。 */
+export function layoutMindmapTree(root: MindmapTreeNode): {
+  nodes: LaidOutNode[];
+  width: number;
+  height: number;
+} {
+  const NODE_H = 30;
+  const ROW_GAP = 12;
+  const COL_GAP = 42;
+  const PAD_X = 16;
+  const PAD_Y = 16;
+
+  const nodes: LaidOutNode[] = [];
+  const depthWidths = new Map<number, number>();
+
+  function measureDepthWidths(node: MindmapTreeNode, depth: number): void {
+    const w = measureNodeWidth(truncateLabel(node.text));
+    depthWidths.set(depth, Math.max(depthWidths.get(depth) ?? 0, w));
+    for (const child of node.children) {
+      measureDepthWidths(child, depth + 1);
+    }
+  }
+  measureDepthWidths(root, 0);
+
+  const depthX = new Map<number, number>();
+  let cursorX = PAD_X;
+  const maxDepth = Math.max(0, ...depthWidths.keys());
+  for (let d = 0; d <= maxDepth; d++) {
+    depthX.set(d, cursorX);
+    cursorX += (depthWidths.get(d) ?? 100) + COL_GAP;
+  }
+
+  let nextLeafY = PAD_Y;
+  function place(node: MindmapTreeNode, depth: number, parent?: LaidOutNode): LaidOutNode {
+    const width = measureNodeWidth(truncateLabel(node.text));
+    const x = depthX.get(depth) ?? PAD_X;
+    const laid: LaidOutNode = {
+      node,
+      x,
+      y: 0,
+      width,
+      height: NODE_H,
+      depth,
+      parent,
+    };
+    nodes.push(laid);
+
+    if (node.children.length === 0) {
+      laid.y = nextLeafY;
+      nextLeafY += NODE_H + ROW_GAP;
+    } else {
+      const placedChildren = node.children.map((child) => place(child, depth + 1, laid));
+      const firstY = placedChildren[0].y;
+      const lastY = placedChildren[placedChildren.length - 1].y;
+      laid.y = Math.round((firstY + lastY) / 2);
+    }
+    return laid;
+  }
+
+  place(root, 0);
+  const totalWidth = Math.max(360, cursorX - COL_GAP + PAD_X);
+  const totalHeight = Math.max(120, nextLeafY - ROW_GAP + PAD_Y);
+  return { nodes, width: totalWidth, height: totalHeight };
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** 生成适配 Obsidian 明暗主题的交互式横向思维导图 SVG。 */
+export function renderMindmapSvg(root: MindmapTreeNode): string {
+  const { nodes, width, height } = layoutMindmapTree(root);
+  const parts: string[] = [
+    `<svg class="kf-toc-mindmap-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">`,
+  ];
+
+  // 连接线
+  for (const item of nodes) {
+    if (!item.parent) continue;
+    const x1 = item.parent.x + item.parent.width;
+    const y1 = item.parent.y + item.parent.height / 2;
+    const x2 = item.x;
+    const y2 = item.y + item.height / 2;
+    const cx = Math.round((x1 + x2) / 2);
+    parts.push(
+      `<path class="kf-toc-mm-edge" d="M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}" fill="none" />`,
+    );
+  }
+
+  // 节点胶囊
+  for (const item of nodes) {
+    const label = escapeXml(truncateLabel(item.node.text));
+    const fullTitle = escapeXml(item.node.text);
+    const levelClass = item.depth === 0 ? 'kf-toc-mm-root' : `kf-toc-mm-l${Math.min(item.node.level, 4)}`;
+    parts.push(
+      `<g class="kf-toc-mm-node ${levelClass}" data-heading="${fullTitle}">`
+      + `<title>${fullTitle}</title>`
+      + `<rect x="${item.x}" y="${item.y}" width="${item.width}" height="${item.height}" rx="7" ry="7" />`
+      + `<text x="${item.x + 12}" y="${item.y + 19}">${label}</text>`
+      + `</g>`,
+    );
+  }
+
+  parts.push('</svg>');
+  return parts.join('');
+}
+
+async function resolveFileHeadings(plugin: FeishuSyncPlugin, sourcePath: string): Promise<{
+  title: string;
+  headings: HeadingEntry[];
+}> {
+  const file = plugin.app.vault.getAbstractFileByPath(sourcePath);
+  if (!(file instanceof TFile)) {
+    return { title: sourcePath.split('/').pop()?.replace(/\.md$/i, '') ?? '文档导图', headings: [] };
+  }
+  const cache = plugin.app.metadataCache.getFileCache(file);
+  const title = (typeof cache?.frontmatter?.title === 'string' && cache.frontmatter.title.trim())
+    ? cache.frontmatter.title.trim()
+    : file.basename.replace(/^[SXLZQJD]\d{2,}(?:\.[a-z]\d+)*\s*·\s*/i, '').trim() || file.basename;
+
+  if (cache?.headings && cache.headings.length > 0) {
+    return {
+      title,
+      headings: cache.headings.map((h) => ({ level: h.level, text: h.heading.trim() })).filter((h) => h.text),
+    };
+  }
+  const content = await plugin.app.vault.cachedRead(file);
+  return { title, headings: extractHeadingsFromMarkdown(content) };
+}
+
+function navigateToHeading(plugin: FeishuSyncPlugin, sourcePath: string, headingText: string): void {
+  const view = plugin.app.workspace.getActiveViewOfType(MarkdownView);
+  if (view?.file?.path === sourcePath) {
+    const container = view.previewMode?.containerEl;
+    const headingEls = container?.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6');
+    if (headingEls) {
+      for (const el of Array.from(headingEls)) {
+        const text = (el.dataset.heading || el.textContent || '').trim();
+        if (text === headingText) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+      }
+    }
+  }
+  const file = plugin.app.vault.getAbstractFileByPath(sourcePath);
+  if (file instanceof TFile) {
+    void plugin.app.workspace.getLeaf(false).openFile(file, {
+      eState: { subpath: `#${headingText}` },
+    });
+  }
+}
+
+export function registerTocMindmap(plugin: FeishuSyncPlugin): void {
+  plugin.registerMarkdownPostProcessor(async (el, ctx) => {
+    const paragraphs = Array.from(el.querySelectorAll<HTMLParagraphElement>('p'));
+    const tocParagraphs = paragraphs.filter((p) => p.textContent?.trim() === '[TOC]');
+    if (tocParagraphs.length === 0) return;
+
+    const mode = plugin.settings.tocDisplayMode ?? 'outline';
+    if (mode === 'hidden') {
+      for (const p of tocParagraphs) {
+        p.classList.add('kf-toc-hidden');
+      }
+      return;
+    }
+
+    const { title, headings } = await resolveFileHeadings(plugin, ctx.sourcePath);
+    if (headings.length === 0) {
+      for (const p of tocParagraphs) {
+        p.classList.add('kf-toc-hidden');
+      }
+      return;
+    }
+
+    const minLevel = Math.min(...headings.map((h) => h.level));
+    const tree = buildHeadingTree(title, headings);
+
+    for (const p of tocParagraphs) {
+      const card = document.createElement('div');
+      card.className = 'kf-toc-card';
+
+      let activeTab: 'outline' | 'mindmap' = mode === 'mindmap' ? 'mindmap' : 'outline';
+      let collapsed = false;
+
+      const header = document.createElement('div');
+      header.className = 'kf-toc-header';
+
+      const left = document.createElement('div');
+      left.className = 'kf-toc-title-group';
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'kf-toc-title';
+      titleSpan.textContent = '目录导航';
+      const countBadge = document.createElement('span');
+      countBadge.className = 'kf-toc-count';
+      countBadge.textContent = String(headings.length);
+      left.append(titleSpan, countBadge);
+
+      const controls = document.createElement('div');
+      controls.className = 'kf-toc-controls';
+
+      const tabOutline = document.createElement('button');
+      tabOutline.type = 'button';
+      tabOutline.className = 'kf-toc-tab';
+      tabOutline.textContent = '目录';
+
+      const tabMindmap = document.createElement('button');
+      tabMindmap.type = 'button';
+      tabMindmap.className = 'kf-toc-tab';
+      tabMindmap.textContent = '思维导图';
+
+      const toggleCollapse = document.createElement('button');
+      toggleCollapse.type = 'button';
+      toggleCollapse.className = 'kf-toc-collapse';
+      toggleCollapse.setAttribute('aria-label', '折叠或展开目录');
+
+      controls.append(tabOutline, tabMindmap, toggleCollapse);
+      header.append(left, controls);
+
+      const body = document.createElement('div');
+      body.className = 'kf-toc-body';
+
+      const renderBody = (): void => {
+        tabOutline.classList.toggle('is-active', activeTab === 'outline');
+        tabMindmap.classList.toggle('is-active', activeTab === 'mindmap');
+        toggleCollapse.textContent = collapsed ? '▸' : '▾';
+        body.style.display = collapsed ? 'none' : '';
+        if (collapsed) return;
+
+        body.replaceChildren();
+        if (activeTab === 'outline') {
+          const list = document.createElement('div');
+          list.className = 'kf-toc-outline';
+          for (const h of headings) {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'kf-toc-outline-item';
+            row.style.paddingLeft = `${10 + (h.level - minLevel) * 16}px`;
+            row.textContent = h.text;
+            row.addEventListener('click', () => {
+              navigateToHeading(plugin, ctx.sourcePath, h.text);
+            });
+            list.appendChild(row);
+          }
+          body.appendChild(list);
+        } else {
+          const wrap = document.createElement('div');
+          wrap.className = 'kf-toc-mindmap';
+          wrap.innerHTML = renderMindmapSvg(tree);
+          wrap.querySelectorAll<SVGGElement>('.kf-toc-mm-node').forEach((nodeEl) => {
+            const targetHeading = nodeEl.dataset.heading;
+            if (!targetHeading || nodeEl.classList.contains('kf-toc-mm-root')) return;
+            nodeEl.addEventListener('click', () => {
+              navigateToHeading(plugin, ctx.sourcePath, targetHeading);
+            });
+          });
+          body.appendChild(wrap);
+        }
+      };
+
+      tabOutline.addEventListener('click', () => {
+        activeTab = 'outline';
+        collapsed = false;
+        renderBody();
+      });
+      tabMindmap.addEventListener('click', () => {
+        activeTab = 'mindmap';
+        collapsed = false;
+        renderBody();
+      });
+      toggleCollapse.addEventListener('click', () => {
+        collapsed = !collapsed;
+        renderBody();
+      });
+
+      card.append(header, body);
+      renderBody();
+      p.replaceWith(card);
+    }
+  });
+}

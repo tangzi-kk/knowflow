@@ -28,6 +28,7 @@ import { createPushbackHandler } from './handlers/pushbackHandler.js';
 import { registerCommands } from './commands.js';
 import { registerFetchEntrypoints } from './fetchEntrypoints.js';
 import { registerImageRenderer, cleanupImageCache } from './imageRender.js';
+import { registerTocMindmap } from './tocMindmap.js';
 import { registerKnowFlowRibbon } from './uiEntry.js';
 import {
   isSystemPropertyKey,
@@ -157,6 +158,7 @@ export class FeishuSyncPlugin extends Plugin {
     this.registerUi('命令与文件树菜单', () => registerCommands(this));
     this.registerUi('拉取入口', () => registerFetchEntrypoints(this));
     this.registerUi('图片渲染', () => registerImageRenderer(this));
+    this.registerUi('目录与思维导图', () => registerTocMindmap(this));
 
     // 启动 HTTP server
     await this.startHttpServer();

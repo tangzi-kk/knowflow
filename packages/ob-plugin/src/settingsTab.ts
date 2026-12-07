@@ -239,6 +239,21 @@ export class FeishuSyncSettingTab extends PluginSettingTab {
   }
 
   private renderWritingStudio(el: HTMLElement): void {
+    this.addPillSetting<NonNullable<FeishuSyncSettings['tocDisplayMode']>>(el, {
+      name: '正文 [TOC] 目录组件',
+      desc: '将正文 [TOC] 渲染为可切换「目录 / 思维导图」的导航卡，或彻底隐藏占位符',
+      value: this.plugin.settings.tocDisplayMode ?? 'outline',
+      options: [
+        { id: 'outline', label: '目录树' },
+        { id: 'mindmap', label: '思维导图' },
+        { id: 'hidden', label: '隐藏' },
+      ],
+      onChange: async (value) => {
+        this.plugin.settings.tocDisplayMode = value;
+        await this.save();
+      },
+    });
+
     new Setting(el)
       .setName('禅模式简易打字机音效')
       .setDesc('进入禅模式时默认启用机械打字机按键音效（仅音效，不开启 3D 可视化舞台）')

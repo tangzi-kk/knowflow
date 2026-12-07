@@ -941,3 +941,162 @@ body.fstb-show-all-yaml .metadata-property,
 body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
   display: flex !important;
 }
+
+/* ═══ KnowFlow 正文 [TOC] 目录 / 思维导图双模式组件 ═══ */
+.kf-toc-hidden {
+  display: none !important;
+}
+
+.kf-toc-card {
+  margin: 10px 0 16px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  background: var(--background-secondary);
+  overflow: hidden;
+}
+
+.kf-toc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary-alt, var(--background-secondary));
+}
+
+.kf-toc-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kf-toc-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.kf-toc-count {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-toc-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kf-toc-tab,
+.kf-toc-collapse {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.2;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.kf-toc-tab:hover,
+.kf-toc-collapse:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.kf-toc-tab.is-active {
+  background: var(--background-primary);
+  border-color: var(--background-modifier-border);
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.kf-toc-body {
+  padding: 10px 12px;
+}
+
+.kf-toc-outline {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kf-toc-outline-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--text-normal);
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.kf-toc-outline-item:hover {
+  background: var(--background-modifier-hover);
+  color: var(--interactive-accent);
+}
+
+.kf-toc-mindmap {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+
+.kf-toc-mindmap-svg {
+  display: block;
+  min-width: 100%;
+  height: auto;
+}
+
+.kf-toc-mm-edge {
+  stroke: var(--background-modifier-border-hover, var(--background-modifier-border));
+  stroke-width: 1.5;
+}
+
+.kf-toc-mm-node {
+  cursor: pointer;
+}
+
+.kf-toc-mm-node rect {
+  fill: var(--background-primary);
+  stroke: var(--background-modifier-border);
+  stroke-width: 1.2;
+  transition: stroke 120ms ease, fill 120ms ease;
+}
+
+.kf-toc-mm-node.kf-toc-mm-root {
+  cursor: default;
+}
+
+.kf-toc-mm-node.kf-toc-mm-root rect {
+  fill: var(--interactive-accent);
+  stroke: var(--interactive-accent);
+}
+
+.kf-toc-mm-node.kf-toc-mm-root text {
+  fill: var(--text-on-accent, #ffffff);
+  font-weight: 600;
+}
+
+.kf-toc-mm-node:not(.kf-toc-mm-root):hover rect {
+  stroke: var(--interactive-accent);
+  fill: var(--background-modifier-hover);
+}
+
+.kf-toc-mm-node text {
+  fill: var(--text-normal);
+  font-size: 12px;
+  font-family: var(--font-text);
+  user-select: none;
+}

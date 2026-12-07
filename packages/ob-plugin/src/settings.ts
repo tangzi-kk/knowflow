@@ -41,6 +41,8 @@ export interface FeishuSyncSettings {
   junkMinEffectiveChars: number;
   /** 禅模式开启时是否默认启用简易打字机音效（仅音效，不开启可视化舞台）。 */
   zenSimpleTypewriterSound: boolean;
+  /** 正文 [TOC] 占位符展示模式：目录树 / 思维导图 / 隐藏。 */
+  tocDisplayMode: 'outline' | 'mindmap' | 'hidden';
   /** 最近活动，仅元数据，最多 50 条。 */
   recentActivity: RecentSync[];
   /** 升级时保留仍被运行版使用的未知字段。 */
@@ -63,6 +65,7 @@ export const DEFAULT_SETTINGS: FeishuSyncSettings = {
   refinePoolDir: '0️⃣输入/🗑️待精炼废话池',
   junkMinEffectiveChars: 35,
   zenSimpleTypewriterSound: true,
+  tocDisplayMode: 'outline',
   recentActivity: [],
   automaticRecognition: true,
   folderAutoEncodingWhitelist: [],
