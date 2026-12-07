@@ -398,6 +398,23 @@ export async function openCorrectionPanel(
   }
 }
 
+/** 打开单文件清除编码确认与预览流程。 */
+export function openClearEncodingPanel(plugin: FeishuSyncPlugin, filePath: string): void {
+  if (!filePath || isProtectedPath(filePath)) {
+    new Notice('⛔ 受保护路径不能清除编码');
+    return;
+  }
+  const workflow = knowledgeWorkflow(plugin);
+  new ClearCodeConfirmModal(plugin.app, async () => {
+    await openPreviewWithWorkflow(
+      plugin.app,
+      workflow,
+      [filePath],
+      { kind: 'file', depth: 'direct', mode: 'clear', manualCode: undefined },
+    );
+  }).open();
+}
+
 export class TagAssignmentModal extends Modal {
   private selectedTag: string;
   private customCode = '';

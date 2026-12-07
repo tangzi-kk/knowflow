@@ -19,7 +19,7 @@ const source = (await readFile(path.resolve(testDirectory, '../src/metadataPills
     /import \{ TAG_NAMES, type Tag \} from '@sync\/shared';\r?\n/,
     `const TAG_NAMES = { S: '📥收集', X: '🎯项目', L: '🌳领域', Z: '📚资源', Q: '💡灵感', J: '🛠️技能', D: '🪧导引' };\n`,
   )
-  .replace(/import \{ openTagAssignmentPanel \} from '\.\/encodingUi\.js';\r?\n/, 'const openTagAssignmentPanel = async () => {};\n');
+  .replace(/import \{ openClearEncodingPanel, openTagAssignmentPanel \} from '\.\/encodingUi\.js';\r?\n/, 'const openClearEncodingPanel = () => {}; const openTagAssignmentPanel = async () => {};\n');
 
 const compiled = ts.transpileModule(source, {
   compilerOptions: {

@@ -1,7 +1,7 @@
 import { Menu, Notice, TFile } from 'obsidian';
 import { TAG_NAMES, type Tag } from '@sync/shared';
 import type FeishuSyncPlugin from './main.js';
-import { openTagAssignmentPanel } from './encodingUi.js';
+import { openClearEncodingPanel, openTagAssignmentPanel } from './encodingUi.js';
 
 export type StatusTone = 'blue' | 'amber' | 'purple' | 'green' | 'red';
 
@@ -260,7 +260,7 @@ function renderMetadataPillCard(
   topLeft.className = 'kf-top-left';
   if (model.longCode) {
     const codePill = createPill(model.longCode, 'is-mono is-copyable');
-    codePill.title = `点击复制长编码；Cmd/Ctrl+点击检索 ${model.longCode}`;
+    codePill.title = `左键复制；右键可修改或清除编码`;
     codePill.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -272,6 +272,35 @@ function renderMetadataPillCard(
         new Notice(`已复制长编码：${model.longCode}`);
       });
     });
+    codePill.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const menu = new Menu();
+      menu.addItem((item) =>
+        item.setTitle(`📋 复制长编码（${model.longCode}）`).onClick(() => {
+          void navigator.clipboard?.writeText(model.longCode).then(() => {
+            new Notice(`已复制长编码：${model.longCode}`);
+          });
+        }),
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle('🔍 检索此编码')
+          .onClick(() => openObsidianSearchQuery(plugin, `["编码":"${model.longCode}"]`, model.longCode)),
+      );
+      menu.addSeparator();
+      menu.addItem((item) =>
+        item
+          .setTitle('🏷️ 修改标签与编码…')
+          .onClick(() => void openTagAssignmentPanel(plugin, [sourcePath], 'file')),
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle('🗑️ 清除编码…')
+          .onClick(() => openClearEncodingPanel(plugin, sourcePath)),
+      );
+      menu.showAtMouseEvent(event);
+    });
     topLeft.appendChild(codePill);
   }
 
@@ -279,11 +308,30 @@ function renderMetadataPillCard(
   topCenter.className = 'kf-top-center';
   if (model.date) {
     const dateEl = createPill(model.date, 'is-date is-clickable');
-    dateEl.title = `点击检索同日文档：${model.date}`;
+    dateEl.title = `左键检索同日文档；右键可清除日期`;
     dateEl.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
       openObsidianSearchQuery(plugin, `["日期":"${model.date}"]`, model.date);
+    });
+    dateEl.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const menu = new Menu();
+      menu.addItem((item) =>
+        item
+          .setTitle(`🔍 检索同日文档（${model.date}）`)
+          .onClick(() => openObsidianSearchQuery(plugin, `["日期":"${model.date}"]`, model.date)),
+      );
+      menu.addItem((item) =>
+        item.setTitle('🗑️ 清除日期').onClick(() => {
+          void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+            fm.日期 = '';
+            fm.日期索引 = [];
+          }).then(() => new Notice('已清除日期'));
+        }),
+      );
+      menu.showAtMouseEvent(event);
     });
     topCenter.appendChild(dateEl);
   }
@@ -343,6 +391,14 @@ function renderMetadataPillCard(
             });
           }),
       );
+      menu.addItem((item) =>
+        item.setTitle(`🗑️ 移除 ${focusedPerson}`).onClick(() => {
+          void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+            const current = asStringList(fm.关联人物).map((p) => (p.startsWith('@') ? p : `@${p}`));
+            fm.关联人物 = current.filter((p) => p !== focusedPerson);
+          }).then(() => new Notice(`已移除 ${focusedPerson}`));
+        }),
+      );
       menu.addSeparator();
     }
     for (const partner of TEAM_PARTNERS) {
@@ -364,14 +420,29 @@ function renderMetadataPillCard(
           }),
       );
     }
+    if (model.people.length > 0) {
+      menu.addSeparator();
+      menu.addItem((item) =>
+        item.setTitle('🧹 清空全部协同人').onClick(() => {
+          void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+            fm.关联人物 = [];
+          }).then(() => new Notice('已清空协同人'));
+        }),
+      );
+    }
     menu.showAtMouseEvent(event);
   };
 
   for (const person of model.people) {
     const personPill = createPill(person, 'is-clickable');
     const meta = TEAM_PARTNERS.find((p) => p.name === person);
-    attachInstantTooltip(personPill, () => (meta ? `${person} · ${meta.role}（点击检索/派单）` : `${person}（点击操作）`));
+    attachInstantTooltip(personPill, () => (meta ? `${person} · ${meta.role}（点击管理/移除）` : `${person}（点击操作）`));
     personPill.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openPartnerMenu(event, person);
+    });
+    personPill.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       event.stopPropagation();
       openPartnerMenu(event, person);
@@ -411,6 +482,15 @@ function renderMetadataPillCard(
           });
         }),
       );
+      if (model.keywords.length > 1) {
+        menu.addItem((item) =>
+          item.setTitle('🧹 清空全部关键词').onClick(() => {
+            void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+              fm.关键词 = [];
+            });
+          }),
+        );
+      }
       menu.showAtMouseEvent(event);
     });
     mid.appendChild(kwPill);
