@@ -58,6 +58,7 @@ test('buildMetadataPillModel formats user custom 6-zone layout without shortCode
   assert.equal(model.isValidStatus, true);
   assert.deepEqual(model.people, ['@时伴', '@知伴']);
   assert.deepEqual(model.keywords, ['#KnowFlow', '#Obsidian']);
+  assert.equal(model.shortPath, 'Obsidian 插件规范');
   assert.equal(model.cleanPath, '🧭导引 / 导引规范架构 / 知识库规范 / 知识库 · 规范 / P2_通道与端适配 / Obsidian 插件规范');
   assert.equal(model.tagLabel, '🪧 D · 导引');
   assert.equal(model.ratingLabel, '🌟🌟🌟🌟🌟');

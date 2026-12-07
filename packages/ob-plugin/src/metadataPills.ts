@@ -9,6 +9,7 @@ export interface MetadataPillViewModel {
   isValidStatus: boolean;
   people: string[];
   keywords: string[];
+  shortPath: string;
   cleanPath: string;
   tagLabel: string;
   ratingLabel: string;
@@ -90,6 +91,8 @@ export function buildMetadataPillModel(
   const keywords = asStringList(fm.关键词).map((k) => (k.startsWith('#') ? k : `#${k}`));
   const rawSource = asString(fm.输入) || asString(fm.来源) || fallbackPath;
   const cleanPath = stripEncodingFromPath(rawSource);
+  const pathParts = cleanPath.split(' / ').filter(Boolean);
+  const shortPath = pathParts.length > 0 ? pathParts[pathParts.length - 1] : cleanPath;
   const tagLabel = formatTagPill(fm.标签);
 
   const ratingDisplay = asString(fm.评分_显示).replace(/^#/, '');
@@ -103,6 +106,7 @@ export function buildMetadataPillModel(
     isValidStatus,
     people,
     keywords,
+    shortPath,
     cleanPath,
     tagLabel,
     ratingLabel,
@@ -182,11 +186,22 @@ function renderMetadataPillCard(model: MetadataPillViewModel): HTMLElement {
   const bottomLeft = document.createElement('div');
   bottomLeft.className = 'kf-bottom-left';
   if (model.cleanPath) {
-    const pathEl = document.createElement('span');
-    pathEl.className = 'kf-meta-path';
-    pathEl.textContent = `📂 ${model.cleanPath}`;
-    pathEl.title = model.cleanPath;
-    bottomLeft.appendChild(pathEl);
+    const pathBtn = document.createElement('button');
+    pathBtn.type = 'button';
+    pathBtn.className = 'kf-meta-path-btn';
+    const shortLabel = `📂 ${model.shortPath || model.cleanPath}`;
+    const fullLabel = `📂 ${model.cleanPath}`;
+    let expanded = false;
+    pathBtn.textContent = shortLabel;
+    pathBtn.title = `点击展开完整路径（单行滚动）：${model.cleanPath}`;
+    pathBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      expanded = !expanded;
+      pathBtn.classList.toggle('is-expanded', expanded);
+      pathBtn.textContent = expanded ? fullLabel : shortLabel;
+    });
+    bottomLeft.appendChild(pathBtn);
   }
 
   const bottomRight = document.createElement('div');
