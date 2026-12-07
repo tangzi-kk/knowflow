@@ -402,6 +402,9 @@ export class FeishuSyncPlugin extends Plugin {
               });
               await this.app.vault.modify(mdFile, newContent);
             }
+            if (this.doesFileMismatchParentFolderCode(mdFile, fm)) {
+              await this.reencodeFileToParent(mdFile);
+            }
           }
         } catch (err) {
           console.warn(`[KnowFlow] batch heal path failed for ${mdFile.path}:`, err);
@@ -434,7 +437,7 @@ export class FeishuSyncPlugin extends Plugin {
       return;
     }
 
-    // 单文档移动自愈 YAML 输入相对路径
+    // 单文档移动自愈 YAML 输入相对路径；若跨主题目录（如 S02 → S05）则按新父目录重编
     if (movedBetweenFolders) {
       try {
         const content = await this.app.vault.read(file);
@@ -455,6 +458,10 @@ export class FeishuSyncPlugin extends Plugin {
               path: file.path,
               details: `自愈输入路径: ${relative}`,
             });
+          }
+          if (this.doesFileMismatchParentFolderCode(file, fm)) {
+            await this.reencodeFileToParent(file);
+            return;
           }
         }
       } catch (err) {
@@ -879,16 +886,46 @@ export class FeishuSyncPlugin extends Plugin {
     await rebaseMappingPaths(this.app, successful);
   }
 
+  private doesFileMismatchParentFolderCode(
+    file: TFile,
+    fm: Record<string, unknown>,
+  ): boolean {
+    const parentName = file.parent?.name ?? '';
+    const parentMatch = parentName.match(
+      /^([SXLZQJD])(\d{2})(?:\s*[·.]\s*([a-z]\d+(?:[a-z]\d+)*))?(?:\s*·\s*|\s+)/,
+    );
+    if (!parentMatch) return false;
+    const [, parentTag, parentTopic, parentSubLevel] = parentMatch;
+    const yamlCode = typeof fm.编码 === 'string' ? fm.编码.trim() : '';
+    const yamlShort = typeof fm.短编码 === 'string' ? fm.短编码.trim() : '';
+    const fileShort = file.basename.match(SHORT_FILE_PREFIX_RE)?.[1] ?? '';
+    const fullMatch = yamlCode.match(/^\d{2}_\d{4}_([SXLZQJD])_(\d{2})_([a-z]\d+(?:[a-z]\d+)*)/);
+    const shortMatch = (yamlShort || fileShort).match(/^([SXLZQJD])(\d{2})(?:\.([a-z]\d+(?:[a-z]\d+)*))?/);
+    const curTag = fullMatch?.[1] ?? shortMatch?.[1];
+    const curTopic = fullMatch?.[2] ?? shortMatch?.[2];
+    const curSub = fullMatch?.[3] ?? shortMatch?.[3] ?? '';
+    if (!curTag || !curTopic) return false;
+    if (curTag !== parentTag || curTopic !== parentTopic) return true;
+    if (parentSubLevel && !curSub.startsWith(parentSubLevel)) return true;
+    return false;
+  }
+
   /** 清空旧编码并按当前所在目录重新分配连续编码。 */
   async reencodeFileToParent(file: TFile): Promise<void> {
     if (!file || file.extension !== 'md' || isProtectedDocumentPath(file.path)) return;
     try {
+      const parentName = file.parent?.name ?? '';
+      const parentTagMatch = parentName.match(/^([SXLZQJD])(\d{2})(?:\s*[·.]|\s+)/);
       const content = await this.app.vault.read(file);
       const inspected = inspectFrontmatter(content);
       if (inspected.status === 'valid' && inspected.frontmatter) {
         const fm = { ...inspected.frontmatter };
         delete fm.编码;
         delete fm.短编码;
+        if (parentTagMatch && typeof fm.标签 === 'string' && fm.标签.trim() !== parentTagMatch[1]) {
+          fm.标签 = parentTagMatch[1];
+        }
+        fm.输入 = file.path.replace(/\.md$/i, '');
         const newContent = assembleFile(fm, inspected.body, {
           hasBom: inspected.hasBom,
           lineEnding: inspected.lineEnding,
@@ -896,6 +933,7 @@ export class FeishuSyncPlugin extends Plugin {
         this.automaticRecognitionIgnore.set(file.path, Date.now() + 3000);
         await this.app.vault.modify(file, newContent);
       }
+      let targetFile: TFile = file;
       const cleanName = file.basename
         .replace(FILE_PREFIX_RE, '')
         .replace(SHORT_FILE_PREFIX_RE, '')
@@ -909,14 +947,17 @@ export class FeishuSyncPlugin extends Plugin {
             : this.app.vault.rename(file, target));
           const moved = this.app.vault.getAbstractFileByPath(target);
           if (moved instanceof TFile) {
-            this.automaticRecognitionIgnore.delete(moved.path);
-            this.queueAutomaticRecognition(moved);
-            return;
+            targetFile = moved;
           }
         }
       }
       this.automaticRecognitionIgnore.delete(file.path);
-      this.queueAutomaticRecognition(file);
+      this.automaticRecognitionIgnore.delete(targetFile.path);
+      if (this.knowledgeWorkflow) {
+        await this.processAutomaticRecognition([targetFile.path]);
+      } else {
+        this.queueAutomaticRecognition(targetFile);
+      }
     } catch (err) {
       new Notice(`⚠️ 重新分配编码失败：${messageOf(err)}`);
     }

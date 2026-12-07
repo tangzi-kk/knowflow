@@ -987,7 +987,7 @@ function allocateEncoding(
   if (file?.parent) {
     const parentName = file.parent.name ?? (file.parent.path ? file.parent.path.split('/').pop() : '') ?? '';
     const parentFolderMatch = parentName.match(
-      /^([SXLZQJD])(\d{2})(?:\.([a-z]\d+(?:[a-z]\d+)*))?(?:\s*·\s*|\s+)/,
+      /^([SXLZQJD])(\d{2})(?:\s*[·.]\s*([a-z]\d+(?:[a-z]\d+)*))?(?:\s*·\s*|\s+)/,
     );
     if (parentFolderMatch && parentFolderMatch[1] === tag) {
       inheritedTopic = parentFolderMatch[2];
