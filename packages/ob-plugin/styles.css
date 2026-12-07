@@ -1313,6 +1313,16 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
   color: var(--text-normal);
 }
 
+.kf-inline-date {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  border: 1px solid var(--interactive-accent);
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+
 .kf-meta-pill-card .kf-pill {
   display: inline-flex;
   align-items: center;

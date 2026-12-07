@@ -338,25 +338,86 @@ function renderMetadataPillCard(
 
   const topCenter = document.createElement('div');
   topCenter.className = 'kf-top-center';
+  const dateLabel = model.date || '📅 日期';
+  const dateEl = createPill(dateLabel, model.date ? 'is-date is-clickable' : 'is-add is-clickable');
+  dateEl.title = model.date ? '点击修改日期或检索同日文档' : '点击设置日期';
+
+  const applyNewDate = (nextDate: string): void => {
+    const m = nextDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const weekdays = ['#周日', '#周一', '#周二', '#周三', '#周四', '#周五', '#周六'];
+    const weekday = m
+      ? weekdays[new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay()]
+      : '';
+    void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+      fm.日期 = nextDate;
+      fm.日期索引 = weekday ? [weekday] : [];
+    }).then(() => {
+      dateEl.textContent = nextDate || '📅 日期';
+      dateEl.className = nextDate ? 'kf-pill is-date is-clickable has-remove-x' : 'kf-pill is-add is-clickable';
+      new Notice(nextDate ? `日期已更新为：${nextDate}` : '已清除日期');
+    });
+  };
+
+  dateEl.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const menu = new Menu();
+    if (model.date) {
+      menu.addItem((item) =>
+        item
+          .setTitle(`🔍 检索同日文档（${model.date}）`)
+          .onClick(() => openObsidianSearchQuery(plugin, `["日期":"${model.date}"]`, model.date)),
+      );
+      menu.addSeparator();
+    }
+    menu.addItem((item) =>
+      item.setTitle('📅 选择日期…').onClick(() => {
+        if (topCenter.querySelector('.kf-inline-date')) return;
+        const input = document.createElement('input');
+        input.type = 'date';
+        input.className = 'kf-inline-date';
+        input.value = /^\d{4}-\d{2}-\d{2}$/.test(model.date)
+          ? model.date
+          : new Date().toISOString().slice(0, 10);
+        const finish = (save: boolean): void => {
+          const val = input.value.trim();
+          input.remove();
+          dateEl.style.display = '';
+          if (save && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+            applyNewDate(val);
+          }
+        };
+        input.addEventListener('change', () => finish(true));
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') finish(true);
+          else if (e.key === 'Escape') finish(false);
+        });
+        input.addEventListener('blur', () => {
+          if (input.isConnected) finish(false);
+        });
+        dateEl.style.display = 'none';
+        topCenter.appendChild(input);
+        input.focus();
+        (input as unknown as { showPicker?: () => void }).showPicker?.();
+      }),
+    );
+    const today = new Date().toISOString().slice(0, 10);
+    menu.addItem((item) =>
+      item.setTitle(`📆 设为今天（${today}）`).onClick(() => applyNewDate(today)),
+    );
+    if (model.date) {
+      menu.addSeparator();
+      menu.addItem((item) =>
+        item.setTitle('🗑️ 清除日期').onClick(() => applyNewDate('')),
+      );
+    }
+    menu.showAtMouseEvent(event);
+  });
+
   if (model.date) {
-    const dateEl = createPill(model.date, 'is-date is-clickable');
-    dateEl.title = `左键检索同日文档；点 × 清除日期`;
-    dateEl.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      openObsidianSearchQuery(plugin, `["日期":"${model.date}"]`, model.date);
-    });
-    attachMiniRemoveX(dateEl, '清除日期', () => {
-      void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
-        fm.日期 = '';
-        fm.日期索引 = [];
-      }).then(() => {
-        dateEl.remove();
-        new Notice('已清除日期');
-      });
-    });
-    topCenter.appendChild(dateEl);
+    attachMiniRemoveX(dateEl, '清除日期', () => applyNewDate(''));
   }
+  topCenter.appendChild(dateEl);
 
   const topRight = document.createElement('div');
   topRight.className = 'kf-top-right';
