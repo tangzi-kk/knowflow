@@ -1373,38 +1373,42 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 }
 
 .kf-meta-pill-card .kf-pill.has-remove-x {
-  display: inline-flex;
-  align-items: center;
+  position: relative;
 }
 
 .kf-pill-x {
+  position: absolute;
+  top: -5px;
+  right: -5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 0;
+  width: 14px;
   height: 14px;
-  margin-left: 0;
   padding: 0;
-  overflow: hidden;
-  border-radius: 999px;
-  color: currentColor;
+  margin: 0;
+  border-radius: 50%;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-muted);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
   opacity: 0;
   pointer-events: none;
   cursor: pointer;
-  flex-shrink: 0;
-  transition: width 120ms ease, margin-left 120ms ease, opacity 120ms ease, background 120ms ease;
+  transform: scale(0.85);
+  transition: opacity 120ms ease, transform 120ms ease, background 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 .kf-meta-pill-card .kf-pill.has-remove-x:hover .kf-pill-x {
-  width: 14px;
-  margin-left: 3px;
-  opacity: 0.65;
+  opacity: 1;
   pointer-events: auto;
+  transform: scale(1);
 }
 
 .kf-pill-x:hover {
-  opacity: 1 !important;
-  background: rgba(128, 128, 128, 0.24);
+  background: #ef4444;
+  border-color: #ef4444;
+  color: #ffffff;
 }
 
 .kf-meta-pill-card .kf-pill.is-purple {
