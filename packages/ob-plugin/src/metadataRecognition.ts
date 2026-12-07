@@ -55,9 +55,31 @@ export function buildAutomaticMetadata(input: AutomaticMetadataInput): Record<st
   if (isBlank(input.frontmatter.概述)) {
     result.概述 = extractOverview(input.title, input.body);
   }
+  if (isBlank(input.frontmatter.title) && input.title.trim()) {
+    result.title = input.title.trim();
+  }
+  if (isBlank(input.frontmatter.日期索引) && typeof input.frontmatter.日期 === 'string') {
+    const m = input.frontmatter.日期.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) {
+      const weekday = ['#周日', '#周一', '#周二', '#周三', '#周四', '#周五', '#周六'][
+        new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay()
+      ];
+      if (weekday) result.日期索引 = [weekday];
+    }
+  }
   if (isBlank(input.frontmatter.索引_知识库)) {
     const index = KNOWLEDGE_INDEXES.find((value) => searchable.includes(value));
-    if (index) result.索引_知识库 = index;
+    if (index) {
+      result.索引_知识库 = index;
+    } else if (input.path.startsWith('0️⃣输入')) {
+      result.索引_知识库 = '输入';
+    } else if (input.path.startsWith('1️⃣')) {
+      result.索引_知识库 = '知识池';
+    } else if (input.path.startsWith('2️⃣输出')) {
+      result.索引_知识库 = '输出';
+    } else if (input.path.startsWith('🧭导引') || input.path.startsWith('🪧导引')) {
+      result.索引_知识库 = '导引';
+    }
   }
   if (isBlank(input.frontmatter.索引_颜色)) {
     const color = COLOR_INDEXES.find((candidate) => candidate.test.some((term) => searchable.includes(term)));
