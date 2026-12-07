@@ -1055,7 +1055,7 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 
 .kf-toc-mindmap-svg {
   display: block;
-  min-width: 100%;
+  max-width: 100%;
   height: auto;
 }
 
@@ -1096,7 +1096,7 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 
 .kf-toc-mm-node text {
   fill: var(--text-normal);
-  font-size: 12px;
+  font-size: 10.5px;
   font-family: var(--font-text);
   user-select: none;
 }

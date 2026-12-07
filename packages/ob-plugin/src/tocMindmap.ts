@@ -77,12 +77,12 @@ export function buildHeadingTree(rootTitle: string, headings: HeadingEntry[]): M
 function measureNodeWidth(text: string): number {
   let units = 0;
   for (const ch of text) {
-    units += ch.charCodeAt(0) > 127 ? 13 : 7.5;
+    units += ch.charCodeAt(0) > 127 ? 10.5 : 6;
   }
-  return Math.min(220, Math.max(76, Math.round(units + 24)));
+  return Math.min(165, Math.max(58, Math.round(units + 16)));
 }
 
-function truncateLabel(text: string, maxChars = 16): string {
+function truncateLabel(text: string, maxChars = 14): string {
   return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
 }
 
@@ -92,11 +92,11 @@ export function layoutMindmapTree(root: MindmapTreeNode): {
   width: number;
   height: number;
 } {
-  const NODE_H = 30;
-  const ROW_GAP = 12;
-  const COL_GAP = 42;
-  const PAD_X = 16;
-  const PAD_Y = 16;
+  const NODE_H = 22;
+  const ROW_GAP = 6;
+  const COL_GAP = 24;
+  const PAD_X = 10;
+  const PAD_Y = 10;
 
   const nodes: LaidOutNode[] = [];
   const depthWidths = new Map<number, number>();
@@ -187,8 +187,8 @@ export function renderMindmapSvg(root: MindmapTreeNode): string {
     parts.push(
       `<g class="kf-toc-mm-node ${levelClass}" data-heading="${fullTitle}">`
       + `<title>${fullTitle}</title>`
-      + `<rect x="${item.x}" y="${item.y}" width="${item.width}" height="${item.height}" rx="7" ry="7" />`
-      + `<text x="${item.x + 12}" y="${item.y + 19}">${label}</text>`
+      + `<rect x="${item.x}" y="${item.y}" width="${item.width}" height="${item.height}" rx="5" ry="5" />`
+      + `<text x="${item.x + 8}" y="${item.y + 15}">${label}</text>`
       + `</g>`,
     );
   }
