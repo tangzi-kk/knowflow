@@ -208,12 +208,13 @@ function attachMiniRemoveX(
   onRemove: () => void,
 ): void {
   pill.classList.add('has-remove-x');
-  const x = document.createElement('button');
-  x.type = 'button';
+  const x = document.createElement('span');
+  x.setAttribute('role', 'button');
+  x.tabIndex = 0;
   x.className = 'kf-pill-x';
-  x.textContent = '×';
-  x.title = title;
   x.setAttribute('aria-label', title);
+  x.innerHTML =
+    '<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
   x.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();

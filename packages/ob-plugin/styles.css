@@ -1373,41 +1373,38 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 }
 
 .kf-meta-pill-card .kf-pill.has-remove-x {
-  position: relative;
+  display: inline-flex;
+  align-items: center;
 }
 
 .kf-pill-x {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  bottom: 2px;
-  width: 16px;
-  padding: 0;
-  margin: 0;
-  border: none;
-  border-radius: 999px;
-  background: var(--background-primary);
-  color: var(--text-muted);
-  font-size: 10px;
-  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
+  width: 0;
+  height: 14px;
+  margin-left: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 999px;
+  color: currentColor;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: width 120ms ease, margin-left 120ms ease, opacity 120ms ease, background 120ms ease;
 }
 
 .kf-meta-pill-card .kf-pill.has-remove-x:hover .kf-pill-x {
-  opacity: 0.92;
+  width: 14px;
+  margin-left: 3px;
+  opacity: 0.65;
   pointer-events: auto;
 }
 
 .kf-pill-x:hover {
-  opacity: 1;
-  background: #ef4444;
-  color: #ffffff;
+  opacity: 1 !important;
+  background: rgba(128, 128, 128, 0.24);
 }
 
 .kf-meta-pill-card .kf-pill.is-purple {
