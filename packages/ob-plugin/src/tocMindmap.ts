@@ -501,7 +501,6 @@ function createLivePreviewTocExtension(plugin: FeishuSyncPlugin) {
                 line.to,
                 Decoration.replace({
                   widget: new TocMindmapWidget(plugin, title, headings, sig),
-                  block: true,
                 }),
               );
             }
