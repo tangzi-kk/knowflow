@@ -4,7 +4,7 @@ import { isProtectedDocumentPath } from './vaultStructure.js';
 export const REFINE_JUNK_POOL = '0️⃣输入/🗑️待精炼废话池';
 
 /** 判断一篇 Markdown 笔记是否属于低信息量废话/空文档。 */
-export function isLowValueJunkNote(file: TFile, content: string): boolean {
+export function isLowValueJunkNote(file: TFile, content: string, minEffectiveChars = 35): boolean {
   if (!file || file.extension !== 'md') return false;
   if (isProtectedDocumentPath(file.path) || file.path.startsWith(REFINE_JUNK_POOL)) return false;
   if (/^(?:0️⃣输入|🎓成长notes_干货|💡碎片输入_闪念|📦项目note_技能)\.md$/.test(file.name)) return false;
@@ -20,8 +20,8 @@ export function isLowValueJunkNote(file: TFile, content: string): boolean {
     .replace(/(?:待补充|待整理|TODO|暂无内容|占位|交稿|测试)/gi, ' ')
     .replace(/[\s\-_*`~|>#\[\]()]/g, '');
   const effectiveLen = stripped.length;
-  if (effectiveLen < 35) return true;
-  if (/(?:交稿|测试|废话|待删)/.test(file.basename) && effectiveLen < 120) return true;
+  if (effectiveLen < minEffectiveChars) return true;
+  if (/(?:交稿|测试|废话|待删)/.test(file.basename) && effectiveLen < Math.max(120, minEffectiveChars * 3)) return true;
   return false;
 }
 
@@ -74,6 +74,7 @@ export async function scanAndQuarantineFolder(
   app: App,
   folder: TFolder,
   poolDir = REFINE_JUNK_POOL,
+  minEffectiveChars = 35,
 ): Promise<number> {
   const targetDir = poolDir.trim() || REFINE_JUNK_POOL;
   const candidates: TFile[] = [];
@@ -93,7 +94,7 @@ export async function scanAndQuarantineFolder(
   for (const file of candidates) {
     try {
       const content = await app.vault.read(file);
-      if (isLowValueJunkNote(file, content)) matched.push(file);
+      if (isLowValueJunkNote(file, content, minEffectiveChars)) matched.push(file);
     } catch {
       // ignore unreadable files
     }

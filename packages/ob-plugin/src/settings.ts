@@ -37,6 +37,8 @@ export interface FeishuSyncSettings {
   containerReencodeIncludeDocs: boolean;
   /** 待精炼废话池目录（相对 Vault 根目录）。 */
   refinePoolDir: string;
+  /** 废话/空文档识别的有效正文字数阈值（默认 35 字）。 */
+  junkMinEffectiveChars: number;
   /** 禅模式开启时是否默认启用简易打字机音效（仅音效，不开启可视化舞台）。 */
   zenSimpleTypewriterSound: boolean;
   /** 最近活动，仅元数据，最多 50 条。 */
@@ -59,6 +61,7 @@ export const DEFAULT_SETTINGS: FeishuSyncSettings = {
   hideSystemProperties: true,
   containerReencodeIncludeDocs: true,
   refinePoolDir: '0️⃣输入/🗑️待精炼废话池',
+  junkMinEffectiveChars: 35,
   zenSimpleTypewriterSound: true,
   recentActivity: [],
   automaticRecognition: true,

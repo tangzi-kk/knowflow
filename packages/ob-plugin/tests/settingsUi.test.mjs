@@ -17,13 +17,15 @@ const buildConfig = await readFile(
 );
 
 test('the Obsidian settings page uses one user-oriented flow', () => {
-  for (const label of ['连接', '同步与本地显示', '飞书知识库', '高级设置']) {
+  for (const label of ['连接与状态', '编码与自动化', '禅模式与写作体验', '目录与飞书知识库', '高级设置与诊断']) {
     assert.match(settingsSource, new RegExp(`createSection\\(containerEl, '${label}'`));
   }
 
   assert.doesNotMatch(settingsSource, /fstb-tab/);
   assert.doesNotMatch(settingsSource, /activeTab/);
-  assert.match(settingsSource, /这里只管理长期配置/);
+  assert.match(settingsSource, /长期配置中心/);
+  assert.match(settingsSource, /addSliderSetting/);
+  assert.match(settingsSource, /addPillSetting/);
   assert.match(settingsSource, /文件夹编码白名单/);
   assert.match(settingsSource, /folderAutoEncodingWhitelist/);
 });

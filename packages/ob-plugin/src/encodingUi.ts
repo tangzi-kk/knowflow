@@ -119,7 +119,12 @@ export function registerEncodingContextMenu(plugin: FeishuSyncPlugin): void {
             .setTitle('筛选废话/空文档到废话池')
             .setIcon('filter')
             .onClick(() => {
-              void scanAndQuarantineFolder(plugin.app, target, plugin.settings.refinePoolDir);
+              void scanAndQuarantineFolder(
+                plugin.app,
+                target,
+                plugin.settings.refinePoolDir,
+                plugin.settings.junkMinEffectiveChars ?? 35,
+              );
             }));
           return;
         }
