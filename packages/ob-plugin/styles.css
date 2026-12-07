@@ -1302,6 +1302,19 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
   font-size: 11px;
 }
 
+.kf-top-right .kf-pill.is-add,
+.kf-meta-mid .kf-pill.is-add {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.kf-meta-top:hover .kf-top-right .kf-pill.is-add,
+.kf-meta-mid:hover .kf-pill.is-add {
+  opacity: 0.9;
+  pointer-events: auto;
+}
+
 .kf-inline-input {
   height: 22px;
   width: 110px;
