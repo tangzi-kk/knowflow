@@ -212,7 +212,8 @@ function attachMiniRemoveX(
   dot.setAttribute('role', 'button');
   dot.tabIndex = 0;
   dot.className = 'kf-pill-x';
-  dot.setAttribute('aria-label', title);
+  dot.title = '';
+  dot.dataset.removeLabel = title;
   attachInstantTooltip(dot, () => title);
   dot.addEventListener('click', (event) => {
     event.preventDefault();

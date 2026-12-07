@@ -1374,26 +1374,31 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 
 .kf-meta-pill-card .kf-pill.has-remove-x {
   position: relative;
+  overflow: visible;
 }
 
-.kf-pill-x {
+.kf-meta-pill-card .kf-pill.has-remove-x > .kf-pill-x {
   position: absolute;
   top: -3px;
   right: -3px;
   display: block;
-  width: 10px;
-  height: 10px;
-  min-width: 10px;
-  min-height: 10px;
-  max-width: 10px;
-  max-height: 10px;
+  width: 10px !important;
+  height: 10px !important;
+  min-width: 10px !important;
+  min-height: 10px !important;
+  max-width: 10px !important;
+  max-height: 10px !important;
   aspect-ratio: 1 / 1;
   box-sizing: border-box;
-  padding: 0;
-  margin: 0;
-  border-radius: 50%;
-  border: 1.5px solid var(--background-secondary);
-  background: #ef4444;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 50% !important;
+  border: 1.5px solid var(--background-secondary) !important;
+  background: #ef4444 !important;
+  box-shadow: none !important;
+  line-height: 0 !important;
+  font-size: 0 !important;
+  overflow: hidden;
   opacity: 0;
   pointer-events: none;
   cursor: pointer;
@@ -1401,13 +1406,13 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
   transition: opacity 120ms ease, transform 120ms ease, filter 120ms ease;
 }
 
-.kf-meta-pill-card .kf-pill.has-remove-x:hover .kf-pill-x {
+.kf-meta-pill-card .kf-pill.has-remove-x:hover > .kf-pill-x {
   opacity: 0.92;
   pointer-events: auto;
   transform: scale(1);
 }
 
-.kf-pill-x:hover {
+.kf-meta-pill-card .kf-pill.has-remove-x > .kf-pill-x:hover {
   opacity: 1 !important;
   transform: scale(1.2) !important;
   filter: brightness(1.1);
