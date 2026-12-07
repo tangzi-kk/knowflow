@@ -1217,16 +1217,17 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
 .kf-path-popover {
   position: absolute;
   left: 0;
-  bottom: calc(100% + 8px);
+  top: calc(100% + 8px);
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
   border-radius: 9px;
   padding: 6px 10px;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
   display: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
-  white-space: nowrap;
+  max-width: min(680px, 82vw);
   z-index: 40;
   font-size: 11.5px;
   color: var(--text-normal);

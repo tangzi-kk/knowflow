@@ -197,17 +197,14 @@ function renderMetadataPillCard(model: MetadataPillViewModel): HTMLElement {
     const popover = document.createElement('div');
     popover.className = 'kf-path-popover';
     const parts = model.cleanPath.split(' / ').filter(Boolean);
-    const displayParts = parts.length > 4
-      ? [parts[0], '…', parts[parts.length - 2], parts[parts.length - 1]]
-      : parts;
-    displayParts.forEach((part, index) => {
+    parts.forEach((part, index) => {
       if (index > 0) {
         const sep = document.createElement('span');
         sep.className = 'kf-crumb-sep';
         sep.textContent = '›';
         popover.appendChild(sep);
       }
-      const crumb = document.createElement(index === displayParts.length - 1 ? 'strong' : 'span');
+      const crumb = document.createElement(index === parts.length - 1 ? 'strong' : 'span');
       crumb.textContent = part;
       popover.appendChild(crumb);
     });
