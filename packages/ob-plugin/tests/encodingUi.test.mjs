@@ -51,18 +51,18 @@ test('folder encoding treats the parent folder as a container and previews the w
   assert.doesNotMatch(folderUiSource, /查看目录长编码（后端记录）/);
 });
 
-test('tag assignment panel only shows the tag choice and a human-readable path preview', () => {
+test('tag assignment panel supports tag choice, optional custom encoding, and human-readable path preview', () => {
   const start = uiSource.indexOf('export class TagAssignmentModal');
   const end = uiSource.indexOf('export class CorrectionModal');
   assert.ok(start >= 0 && end > start);
   const panelSource = uiSource.slice(start, end);
   assert.match(panelSource, /修改为标签/);
+  assert.match(panelSource, /自定义编码（可选）/);
   assert.match(panelSource, /修改为 \$\{this\.selectedTag\}/);
   assert.match(panelSource, /文件名不变，仅修改标签/);
-  assert.doesNotMatch(panelSource, /renderMessages/);
+  assert.match(panelSource, /自动顺延与提示/);
   assert.doesNotMatch(panelSource, /renderCodeDetails/);
   assert.doesNotMatch(panelSource, /完整编码（后端）/);
-  assert.doesNotMatch(panelSource, /需要处理|路径冲突|提示/);
 });
 
 test('protected roots are hidden and blocked before transaction preview', () => {

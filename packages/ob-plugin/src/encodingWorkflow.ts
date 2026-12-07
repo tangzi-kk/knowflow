@@ -255,6 +255,61 @@ export async function previewKnowledgeTargets(
     candidates.push(item);
   }
 
+  // 自定义编码模式下，若目标编码或目标路径已被其他文档占用，保留用户自定义编码，
+  // 自动为冲突的既有文档顺延分配新编码并纳入同一原子事务。
+  if (scope.mode === 'manual' && candidates.length > 0) {
+    const claimedCodes = new Set(candidates.map((c) => c.code).filter(Boolean));
+    const claimedPaths = new Set(candidates.map((c) => c.newPath));
+    const shiftReservedCodes = new Set<string>([...reservedCodes, ...claimedCodes]);
+    const shiftReservedPaths = new Set<string>([...claimedPaths]);
+    const conflictSources = new Map<string, string>();
+
+    for (const candidate of candidates) {
+      if (candidate.code) {
+        for (const ownerPath of occupied.get(candidate.code) ?? []) {
+          if (ownerPath !== candidate.originalPath && !targetFilePaths.has(ownerPath)) {
+            conflictSources.set(ownerPath, candidate.shortCode || candidate.code);
+          }
+        }
+      }
+      if (candidate.newPath !== candidate.originalPath) {
+        const pathOwner = app.vault.getAbstractFileByPath(candidate.newPath);
+        if (
+          isMarkdownFile(pathOwner)
+          && pathOwner.path !== candidate.originalPath
+          && !targetFilePaths.has(pathOwner.path)
+        ) {
+          conflictSources.set(pathOwner.path, candidate.shortCode || candidate.code);
+        }
+      }
+    }
+
+    for (const [conflictPath, claimedLabel] of conflictSources.entries()) {
+      if (isProtectedKnowledgePath(conflictPath)) continue;
+      const conflictFile = app.vault.getAbstractFileByPath(conflictPath);
+      if (!isMarkdownFile(conflictFile)) continue;
+      const shifted = await buildShiftedConflictItem(
+        app,
+        conflictFile,
+        occupied,
+        shiftReservedCodes,
+        shiftReservedPaths,
+        mapping,
+      );
+      if ('blocked' in shifted) {
+        blockedReasons.push(...shifted.blocked.map((r) => `${conflictPath}：${r}`));
+        continue;
+      }
+      if (shifted.item) {
+        candidates.push(shifted.item);
+        targetFilePaths.add(conflictPath);
+        warnings.push(
+          `冲突自动顺延：${conflictPath} 已重编为 ${shifted.item.shortCode}（保留自定义编码 ${claimedLabel}）`,
+        );
+      }
+    }
+  }
+
   // 先完整生成候选，再判断路径与编码冲突。这样可以区分“目标文件会在同一
   // 批次中移动”的安全换名，和“目标文件虽然在扫描范围内但本次不会移动”
   // 的真实占用；后者必须阻断，不能等到最终 rename / commit 才报错。
@@ -682,12 +737,28 @@ async function buildPlanItem(
   if (yamlCode && !FULL_ENCODING_RE.test(yamlCode)) warnings.push(`旧版或非法 YAML 编码：${yamlCode}`);
   if (legacyFilenameCode && !filenameCode) warnings.push(`旧版文件名编码：${legacyFilenameCode}`);
   if (filenameCode && yamlCode && filenameCode !== yamlCode) {
-    blocked.push(`文件名编码与 YAML 编码冲突（${filenameCode} / ${yamlCode}）`);
+    if (scope.tagOverride || mode === 'manual') {
+      warnings.push(`已覆盖原文件名与 YAML 编码差异（${filenameCode} / ${yamlCode}）`);
+    } else {
+      blocked.push(`文件名编码与 YAML 编码冲突（${filenameCode} / ${yamlCode}）`);
+    }
   }
 
   let code = '';
   const overrideTag = stringValue(scope.tagOverride).toUpperCase();
-  if (overrideTag && !ALLOWED_TAGS.includes(overrideTag)) {
+  if (mode === 'clear') {
+    code = '';
+  } else if (mode === 'manual') {
+    const manualCode = scope.manualCode?.trim() ?? '';
+    if (FULL_ENCODING_RE.test(manualCode)) {
+      code = manualCode;
+    } else if (SHORT_ENCODING_RE.test(manualCode)) {
+      const existingDatePrefix = currentCode.match(/^(\d{2}_\d{4})_/)?.[1] ?? datePrefix;
+      code = expandShortEncoding(manualCode, existingDatePrefix);
+    } else {
+      blocked.push(`手动编码格式不合法：${manualCode || '空'}`);
+    }
+  } else if (overrideTag && !ALLOWED_TAGS.includes(overrideTag)) {
     blocked.push(`目标标签不在协议枚举中：${overrideTag}`);
   } else if (overrideTag) {
     next.标签 = overrideTag;
@@ -713,18 +784,6 @@ async function buildPlanItem(
     } else {
       code = allocateEncoding(before, overrideTag, occupied, reservedCodes, file);
       warnings.push(`为无编码文档设置标签 ${overrideTag} 并分配新编码`);
-    }
-  } else if (mode === 'clear') {
-    code = '';
-  } else if (mode === 'manual') {
-    const manualCode = scope.manualCode?.trim() ?? '';
-    if (FULL_ENCODING_RE.test(manualCode)) {
-      code = manualCode;
-    } else if (SHORT_ENCODING_RE.test(manualCode)) {
-      const existingDatePrefix = currentCode.match(/^(\d{2}_\d{4})_/)?.[1] ?? datePrefix;
-      code = expandShortEncoding(manualCode, existingDatePrefix);
-    } else {
-      blocked.push(`手动编码格式不合法：${manualCode || '空'}`);
     }
   } else if (currentCode) {
     const selectedTag = stringValue(before.标签);
@@ -771,10 +830,8 @@ async function buildPlanItem(
       next.标签 = tag;
     }
     const owners = occupied.get(code) ?? [];
-    if (
-      owners.some((path) => path !== file.path && !targetFilePaths.has(path))
-      || reservedCodes.has(code)
-    ) {
+    const hasOutsideOwner = owners.some((path) => path !== file.path && !targetFilePaths.has(path));
+    if (reservedCodes.has(code) || (mode !== 'manual' && hasOutsideOwner)) {
       blocked.push(`编码重复：${code}`);
     }
     next.编码 = code;
@@ -785,7 +842,7 @@ async function buildPlanItem(
     delete next.短编码;
   }
 
-  normalizeRequiredFields(next, before, blocked, warnings, mode);
+  normalizeRequiredFields(next, before, blocked, warnings, mode, Boolean(overrideTag));
   if (blocked.length) return { blocked, warnings };
 
   const unprefixedName = normalizeDomainThemeTitle(stripEncodingPrefixes(file.basename));
@@ -854,6 +911,7 @@ function normalizeRequiredFields(
   blocked: string[],
   warnings: string[],
   mode: KnowledgeChangeScope['mode'],
+  hasTagOverride = false,
 ): void {
   next.协议版本 = PROTOCOL_VERSION;
   const documentId = stringValue(before.文档ID);
@@ -873,7 +931,12 @@ function normalizeRequiredFields(
 
   const status = stringValue(before.状态);
   if (status && !ALLOWED_STATUSES.includes(status)) {
-    blocked.push(`状态不在封闭枚举中：${status}`);
+    if (hasTagOverride || mode === 'manual') {
+      next.状态 = status;
+      warnings.push(`保留非标准状态值：${status}`);
+    } else {
+      blocked.push(`状态不在封闭枚举中：${status}`);
+    }
   } else {
     next.状态 = status || '收集';
   }
@@ -1304,6 +1367,78 @@ function codedError(code: string, message: string): Error & { code: string } {
 
 function operationError(action: string, target: string, error: unknown): Error {
   return new Error(`${action}失败（${target}）：${messageOf(error)}`);
+}
+
+async function buildShiftedConflictItem(
+  app: App,
+  file: VaultFileLike,
+  occupied: Map<string, string[]>,
+  reservedCodes: Set<string>,
+  reservedPaths: Set<string>,
+  _mapping: MappingCache,
+): Promise<{ item: KnowledgePlanItem | null } | { blocked: string[] }> {
+  const content = await app.vault.read(file as never);
+  const inspected = inspectFrontmatter(content);
+  if (inspected.error) {
+    return { blocked: [`冲突文档 YAML 无法解析：${inspected.error}`] };
+  }
+  const before = inspected.frontmatter;
+  const next = cloneRecord(before);
+  const rawTag = stringValue(before.标签).toUpperCase();
+  const yamlCode = stringValue(before.编码);
+  const conflictTag = ALLOWED_TAGS.includes(rawTag)
+    ? rawTag
+    : (FULL_ENCODING_RE.test(yamlCode) ? encodingTag(yamlCode) : containerDefaultTag(file.path) ?? 'S');
+
+  let shiftedCode = allocateEncoding(before, conflictTag, occupied, reservedCodes, file);
+  const directory = normalizePath(file.parent?.path ?? '');
+  const unprefixedName = normalizeDomainThemeTitle(stripEncodingPrefixes(file.basename));
+  let shiftedShort = deriveShortEncoding(shiftedCode);
+  let titleWithoutCode = stripVisibleCodePrefix(unprefixedName, shiftedShort);
+  let newPath = joinPath(directory, `${shiftedShort} · ${titleWithoutCode}.${file.extension}`);
+
+  // 若目标路径恰好被占用，继续顺延编码直到路径唯一
+  let guard = 0;
+  while (
+    (reservedPaths.has(newPath) || (newPath !== file.path && app.vault.getAbstractFileByPath(newPath)))
+    && guard < 50
+  ) {
+    reservedCodes.add(shiftedCode);
+    shiftedCode = allocateEncoding(before, conflictTag, occupied, reservedCodes, file);
+    shiftedShort = deriveShortEncoding(shiftedCode);
+    titleWithoutCode = stripVisibleCodePrefix(unprefixedName, shiftedShort);
+    newPath = joinPath(directory, `${shiftedShort} · ${titleWithoutCode}.${file.extension}`);
+    guard++;
+  }
+
+  reservedCodes.add(shiftedCode);
+  reservedPaths.add(newPath);
+
+  next.协议版本 = PROTOCOL_VERSION;
+  next.文档ID = stringValue(before.文档ID) || randomUUID();
+  next.标签 = stringValue(before.标签) || conflictTag;
+  next.编码 = shiftedCode;
+  next.短编码 = shiftedShort;
+  next.输入 = newPath.replace(/\.md$/i, '');
+
+  const newContent = assembleFile(next, inspected.body, {
+    hasBom: inspected.hasBom,
+    lineEnding: inspected.lineEnding,
+  });
+  return {
+    item: {
+      originalPath: file.path,
+      expectedContentHash: hashContent(content),
+      originalContent: content,
+      newContent,
+      newPath,
+      code: shiftedCode,
+      shortCode: shiftedShort,
+      documentId: String(next.文档ID),
+      changedFields: [...new Set([...diffFields(before, next), ...(newPath !== file.path ? ['path'] : [])])],
+      warnings: [`冲突自动顺延为 ${shiftedShort}`],
+    },
+  };
 }
 
 function messageOf(error: unknown): string {

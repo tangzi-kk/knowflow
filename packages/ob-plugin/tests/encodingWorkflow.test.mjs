@@ -1000,3 +1000,72 @@ test('auto mode isolates items with duplicate or occupied codes outside plan ins
   assert.equal(plan.items.length, 0);
   assert.match(plan.blockedReasons.join('\n'), /编码已被占用|状态不在封闭枚举中/);
 });
+
+test('tagOverride changes S to Z even when legacy filename prefix mismatches YAML code', async () => {
+  const fixture = createApp([
+    '---\n协议版本: 1\n文档ID: 550e8400-e29b-41d4-a716-446655440000\n标签: S\n编码: 26_1206_S_02_a2b1\n短编码: S02.a2b1\n日期: 2026-09-04\n状态: 整理中\n---\n丙子正文',
+  ]);
+  const target = fixture.notes[0];
+  const oldPath = '0️⃣输入/S02.a2 · b1 · 丙子.md';
+  fixture.entries.delete(target.path);
+  target.path = oldPath;
+  target.name = 'S02.a2 · b1 · 丙子.md';
+  target.basename = 'S02.a2 · b1 · 丙子';
+  fixture.entries.set(oldPath, target);
+
+  const plan = await previewKnowledgeTargets(fixture.app, [oldPath], {
+    kind: 'file',
+    depth: 'direct',
+    mode: 'auto',
+    tagOverride: 'Z',
+  });
+  assert.equal(plan.blockedReasons.length, 0);
+  assert.equal(plan.items.length, 1);
+  assert.equal(plan.items[0].code, '26_1206_Z_02_a2b1');
+  assert.equal(plan.items[0].shortCode, 'Z02.a2b1');
+});
+
+test('manual custom encoding keeps exact user code and auto-shifts conflicting existing document', async () => {
+  const fixture = createApp([
+    '---\n协议版本: 1\n文档ID: 550e8400-e29b-41d4-a716-446655440001\n标签: S\n编码: 26_0726_S_01_a1\n短编码: S01.a1\n日期: 2026-07-26\n状态: 收集\n---\n我要自定义的文档',
+    '---\n协议版本: 1\n文档ID: 550e8400-e29b-41d4-a716-446655440002\n标签: Z\n编码: 26_0726_Z_01_a1\n短编码: Z01.a1\n日期: 2026-07-26\n状态: 收集\n---\n原占用Z01.a1的文档',
+  ]);
+  const [customTarget, existingOwner] = fixture.notes;
+  const renameNote = (n, nextPath) => {
+    fixture.entries.delete(n.path);
+    n.path = nextPath;
+    n.name = nextPath.split('/').pop();
+    n.basename = n.name.replace(/\.md$/, '');
+    fixture.entries.set(nextPath, n);
+  };
+  renameNote(customTarget, '0️⃣输入/S01.a1 · 自定义目标.md');
+  renameNote(existingOwner, '0️⃣输入/Z01.a1 · 原占用者.md');
+
+  const coordinator = { run: async (_key, _requestId, task) => task() };
+  const workflow = createKnowledgeWorkflow(fixture.app, coordinator);
+  const plan = await workflow.previewTargets([customTarget.path], {
+    kind: 'file',
+    depth: 'direct',
+    mode: 'manual',
+    manualCode: 'Z01.a1',
+  });
+
+  assert.equal(plan.blockedReasons.length, 0);
+  assert.equal(plan.conflicts.length, 0);
+  assert.equal(plan.items.length, 2);
+
+  const customItem = plan.items.find((i) => i.originalPath === '0️⃣输入/S01.a1 · 自定义目标.md');
+  const shiftedItem = plan.items.find((i) => i.originalPath === '0️⃣输入/Z01.a1 · 原占用者.md');
+  assert.ok(customItem);
+  assert.ok(shiftedItem);
+  assert.equal(customItem.code, '26_0726_Z_01_a1');
+  assert.equal(customItem.shortCode, 'Z01.a1');
+  assert.notEqual(shiftedItem.code, '26_0726_Z_01_a1');
+  assert.notEqual(shiftedItem.shortCode, 'Z01.a1');
+
+  const committed = await workflow.commitPlan(plan.operationId);
+  assert.equal(committed.status, 'committed');
+  assert.ok(fixture.entries.has('0️⃣输入/Z01.a1 · 自定义目标.md'));
+  assert.ok(!fixture.entries.has('0️⃣输入/Z01.a1 · 原占用者.md'));
+  assert.ok(fixture.entries.has(shiftedItem.newPath));
+});

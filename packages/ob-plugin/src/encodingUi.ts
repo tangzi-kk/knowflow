@@ -400,8 +400,10 @@ export async function openCorrectionPanel(
 
 export class TagAssignmentModal extends Modal {
   private selectedTag: string;
+  private customCode = '';
   private previewPlan?: KnowledgeChangePlan;
   private previewArea?: HTMLElement;
+  private customCodeInput?: HTMLInputElement;
   private applyButton?: HTMLButtonElement;
   private working = false;
 
@@ -417,12 +419,13 @@ export class TagAssignmentModal extends Modal {
   }
 
   onOpen(): void {
-    this.titleEl.setText('修改标签');
+    const isSingleFile = this.organizationScope.kind === 'file' && this.targets.length === 1;
+    this.titleEl.setText(isSingleFile ? '修改标签与编码' : '修改标签');
     this.contentEl.empty();
     this.contentEl.createEl('p', {
       text: this.organizationScope.kind === 'directory'
         ? '选择一个标签，下面预览此目录及子目录中文档的修改结果。'
-        : '选择一个标签，下面预览文档的修改结果。',
+        : '选择标签或输入自定义编码；若与其他文档编码冲突，将自动顺延重编冲突文档。',
       cls: 'setting-item-description',
     });
 
@@ -438,14 +441,42 @@ export class TagAssignmentModal extends Modal {
     select.value = this.selectedTag;
     select.addEventListener('change', () => {
       this.selectedTag = select.value;
+      if (this.customCode && isManualCodeInput(this.customCode)) {
+        this.customCode = replaceTagInCodeInput(this.customCode, this.selectedTag);
+        if (this.customCodeInput) this.customCodeInput.value = this.customCode;
+      }
       void this.refreshPreview();
     });
+
+    if (isSingleFile) {
+      const codeField = this.contentEl.createDiv({ cls: 'fstb-advanced-row' });
+      codeField.createEl('label', { text: '自定义编码（可选）' });
+      this.customCodeInput = codeField.createEl('input', {
+        type: 'text',
+        placeholder: '如 Z01.a1 或 26_1207_Z_01_a1（留空按标签自动调整）',
+      });
+      this.customCodeInput.setAttribute('aria-label', '自定义编码');
+      this.customCodeInput.value = this.customCode;
+      this.customCodeInput.addEventListener('input', () => {
+        this.customCode = this.customCodeInput?.value.trim() ?? '';
+        const detected = extractTagFromCodeInput(this.customCode);
+        if (detected && ALLOWED_TAGS.includes(detected) && detected !== this.selectedTag) {
+          this.selectedTag = detected;
+          select.value = detected;
+        }
+        void this.refreshPreview();
+      });
+      codeField.createEl('span', {
+        text: '输入短编码或长编码后将严格保留你的编码；若全库已有同码文档，会自动重编冲突文档。',
+        cls: 'setting-item-description',
+      });
+    }
 
     this.previewArea = this.contentEl.createDiv({ cls: 'fstb-tag-preview' });
     const actions = this.contentEl.createDiv({ cls: 'modal-button-container' });
     actions.createEl('button', { text: '取消' }).onclick = () => this.close();
     this.applyButton = actions.createEl('button', {
-      text: '应用标签修改',
+      text: isSingleFile ? '应用修改' : '应用标签修改',
       cls: 'mod-cta',
     });
     this.applyButton.disabled = true;
@@ -464,19 +495,38 @@ export class TagAssignmentModal extends Modal {
     if (!this.previewArea) return;
     this.applyButton && (this.applyButton.disabled = true);
     this.previewArea.empty();
+    if (this.customCode && !isManualCodeInput(this.customCode)) {
+      this.previewArea.createEl('p', {
+        text: '⚠️ 请输入合法的短编码（如 Z01.a1）或完整编码（如 26_1207_Z_01_a1）',
+        cls: 'fstb-plan-blockers',
+      });
+      return;
+    }
     this.previewArea.createEl('p', {
-      text: `正在预览：${this.selectedTag} · ${tagName(this.selectedTag)}`,
+      text: this.customCode
+        ? `正在预览自定义编码：${this.customCode}`
+        : `正在预览：${this.selectedTag} · ${tagName(this.selectedTag)}`,
       cls: 'setting-item-description',
     });
     try {
-      this.previewPlan = await this.workflow.previewTargets(this.targets, {
-        ...this.organizationScope,
-        mode: 'auto',
-        tagOverride: this.selectedTag,
-      });
+      this.previewPlan = this.customCode
+        ? await this.workflow.previewTargets(this.targets, {
+          ...this.organizationScope,
+          mode: 'manual',
+          manualCode: this.customCode,
+        })
+        : await this.workflow.previewTargets(this.targets, {
+          ...this.organizationScope,
+          mode: 'auto',
+          tagOverride: this.selectedTag,
+        });
       this.renderPreview(this.previewPlan);
       if (this.applyButton) {
-        this.applyButton.disabled = this.previewPlan.items.length === 0;
+        this.applyButton.disabled = (
+          this.previewPlan.items.length === 0
+          || this.previewPlan.blockedReasons.length > 0
+          || this.previewPlan.conflicts.length > 0
+        );
       }
     } catch (error) {
       this.previewArea.createEl('p', {
@@ -491,13 +541,20 @@ export class TagAssignmentModal extends Modal {
     this.previewArea.empty();
     this.previewArea.createEl('p', {
       text: plan.items.length
-        ? `修改为 ${this.selectedTag} · ${tagName(this.selectedTag)}，共 ${plan.items.length} 篇文档`
+        ? (this.customCode
+          ? `自定义编码 ${this.customCode}，共涉及 ${plan.items.length} 篇文档`
+          : `修改为 ${this.selectedTag} · ${tagName(this.selectedTag)}，共 ${plan.items.length} 篇文档`)
         : '当前没有可修改的文档',
       cls: 'setting-item-description',
     });
+    renderMessages(this.previewArea, '无法应用', plan.blockedReasons, 'fstb-plan-blockers');
+    renderMessages(this.previewArea, '路径冲突', plan.conflicts, 'fstb-plan-conflicts');
+    renderMessages(this.previewArea, '自动顺延与提示', plan.warnings, 'fstb-plan-warnings');
     if (plan.items.length === 0) {
       this.previewArea.createEl('p', {
-        text: plan.scannedCount === 0 ? '此范围没有可修改的 Markdown 文档。' : '请先选择其他标签，或关闭面板。',
+        text: plan.scannedCount === 0
+          ? '此范围没有可修改的 Markdown 文档。'
+          : '请检查上方提示或选择其他标签/编码。',
         cls: 'setting-item-description',
       });
       return;
@@ -508,7 +565,7 @@ export class TagAssignmentModal extends Modal {
       row.createEl('div', { text: displayPath(item.originalPath, item.shortCode) });
       row.createEl('div', {
         text: item.newPath === item.originalPath
-          ? '→ 文件名不变，仅修改标签'
+          ? '→ 文件名不变，仅修改标签/属性'
           : `→ ${displayPath(item.newPath, item.shortCode)}`,
         cls: 'setting-item-description',
       });
@@ -970,6 +1027,23 @@ function displayMessage(message: string): string {
 
 function isManualCodeInput(value: string): boolean {
   return SHORT_ENCODING_RE.test(value) || FULL_ENCODING_RE.test(value);
+}
+
+function extractTagFromCodeInput(value: string): string | undefined {
+  const fullMatch = value.match(/^\d{2}_\d{4}_([SXLZQJD])_/);
+  if (fullMatch) return fullMatch[1];
+  const shortMatch = value.match(/^([SXLZQJD])\d{2,}/);
+  return shortMatch?.[1];
+}
+
+function replaceTagInCodeInput(value: string, nextTag: string): string {
+  if (/^\d{2}_\d{4}_[SXLZQJD]_/.test(value)) {
+    return value.replace(/^(\d{2}_\d{4}_)[SXLZQJD](_)/, `$1${nextTag}$2`);
+  }
+  if (/^[SXLZQJD]\d{2,}/.test(value)) {
+    return `${nextTag}${value.slice(1)}`;
+  }
+  return value;
 }
 
 function inferCommonTag(plan: KnowledgeChangePlan): string | undefined {
