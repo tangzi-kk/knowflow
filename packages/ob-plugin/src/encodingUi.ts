@@ -226,10 +226,14 @@ export function registerEncodingContextMenu(plugin: FeishuSyncPlugin): void {
           .setTitle('显示 / 隐藏系统属性')
           .setIcon('eye')
           .onClick(() => {
-            plugin.settings.hideSystemProperties = !(plugin.settings.hideSystemProperties ?? true);
+            const nextHide = !(plugin.settings.hideSystemProperties ?? true);
+            plugin.settings.hideSystemProperties = nextHide;
+            if (!nextHide) {
+              document.body.classList.add('fstb-show-all-yaml');
+            }
             void plugin.saveSettings();
             plugin.applySystemPropertiesVisibility();
-            new Notice(plugin.settings.hideSystemProperties ? '已隐藏系统属性' : '已显示系统属性');
+            new Notice(nextHide ? '已隐藏系统属性' : '已显示完整属性（含长编码与系统字段）');
           }));
         menu.addItem((item) => item
           .setTitle('修改标签与编码…')

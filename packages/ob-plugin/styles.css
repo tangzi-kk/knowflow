@@ -935,3 +935,9 @@ body.kf-nocturne-3d-active.kf-nocturne-dark-paper .markdown-preview-view blockqu
 .kf-metion-details-body {
   margin-top: 8px;
 }
+
+/* 点击右上角眼睛显示全部 YAML 时，强制释放被隐藏的长编码与系统属性 */
+body.fstb-show-all-yaml .metadata-property,
+body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
+  display: flex !important;
+}

@@ -316,8 +316,9 @@ export function registerWritingStudio(plugin: FeishuSyncPlugin): void {
   };
   const toggleYaml = () => {
     const showing = document.body.classList.toggle("fstb-show-all-yaml");
+    plugin.applySystemPropertiesVisibility?.();
     syncActionStates();
-    new obsidian.Notice(showing ? "\u{1F441}\uFE0F \u5DF2\u4E34\u65F6\u663E\u793A YAML \u5C5E\u6027\u680F" : "\u{1F648} \u5DF2\u9690\u85CF YAML \u5C5E\u6027\u680F");
+    new obsidian.Notice(showing ? "已显示完整 YAML 属性栏（含长编码）" : "已隐藏 YAML 属性栏");
   };
   class KnowFlowRenameModal extends obsidian.Modal {
     constructor(app2, initialTitle, prefix, onSubmit) {

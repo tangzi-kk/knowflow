@@ -971,7 +971,12 @@ export class FeishuSyncPlugin extends Plugin {
   }
 
   private refreshSystemPropertyDomVisibility(): void {
+    const forceShowAll = document.body.classList.contains('fstb-show-all-yaml');
     document.querySelectorAll<HTMLElement>('.metadata-property').forEach((element) => {
+      if (forceShowAll) {
+        element.classList.remove(SYSTEM_PROPERTY_HIDDEN_CLASS);
+        return;
+      }
       const input = element.querySelector<HTMLInputElement>(
         '.metadata-property-key-input, .metadata-property-key input, input',
       );
