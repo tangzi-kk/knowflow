@@ -1276,6 +1276,13 @@ body.fstb-show-all-yaml .metadata-property.fstb-system-property-hidden {
   font-size: 11.5px;
 }
 
+.kf-meta-pill-card .kf-pill.is-date {
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
 .kf-meta-pill-card .kf-pill.is-copyable,
 .kf-meta-pill-card .kf-pill.is-clickable {
   cursor: pointer;

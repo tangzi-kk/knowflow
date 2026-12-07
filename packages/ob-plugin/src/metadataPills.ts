@@ -113,10 +113,7 @@ export function buildMetadataPillModel(
   };
 }
 
-function openObsidianTagSearch(plugin: FeishuSyncPlugin, rawTag: string): void {
-  const cleanTag = rawTag.trim().replace(/^#/, '');
-  if (!cleanTag) return;
-  const query = `tag:#${cleanTag}`;
+function openObsidianSearchQuery(plugin: FeishuSyncPlugin, query: string, fallbackCopy?: string): void {
   const internalPlugins = (plugin.app as unknown as {
     internalPlugins?: {
       getPluginById?: (id: string) => {
@@ -129,9 +126,17 @@ function openObsidianTagSearch(plugin: FeishuSyncPlugin, rawTag: string): void {
     searchPlugin.openGlobalSearch(query);
     return;
   }
-  void navigator.clipboard?.writeText(`#${cleanTag}`).then(() => {
-    new Notice(`已复制标签：#${cleanTag}`);
-  });
+  if (fallbackCopy) {
+    void navigator.clipboard?.writeText(fallbackCopy).then(() => {
+      new Notice(`已复制：${fallbackCopy}`);
+    });
+  }
+}
+
+function openObsidianTagSearch(plugin: FeishuSyncPlugin, rawTag: string): void {
+  const cleanTag = rawTag.trim().replace(/^#/, '');
+  if (!cleanTag) return;
+  openObsidianSearchQuery(plugin, `tag:#${cleanTag}`, `#${cleanTag}`);
 }
 
 function createClickableTagPill(
@@ -165,6 +170,7 @@ function renderMetadataPillCard(
   plugin: FeishuSyncPlugin,
   model: MetadataPillViewModel,
   rawTagValue: string,
+  rawRatingScore: string,
 ): HTMLElement {
   const card = document.createElement('div');
   card.className = 'kf-meta-pill-card';
@@ -177,10 +183,14 @@ function renderMetadataPillCard(
   topLeft.className = 'kf-top-left';
   if (model.longCode) {
     const codePill = createPill(model.longCode, 'is-mono is-copyable');
-    codePill.title = `点击复制长编码：${model.longCode}`;
+    codePill.title = `点击复制长编码；Cmd/Ctrl+点击检索 ${model.longCode}`;
     codePill.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
+      if (event.metaKey || event.ctrlKey) {
+        openObsidianSearchQuery(plugin, `["编码":"${model.longCode}"]`, model.longCode);
+        return;
+      }
       void navigator.clipboard?.writeText(model.longCode).then(() => {
         new Notice(`已复制长编码：${model.longCode}`);
       });
@@ -191,9 +201,13 @@ function renderMetadataPillCard(
   const topCenter = document.createElement('div');
   topCenter.className = 'kf-top-center';
   if (model.date) {
-    const dateEl = document.createElement('span');
-    dateEl.className = 'kf-meta-date';
-    dateEl.textContent = model.date;
+    const dateEl = createPill(model.date, 'is-date is-clickable');
+    dateEl.title = `点击检索同日文档：${model.date}`;
+    dateEl.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openObsidianSearchQuery(plugin, `["日期":"${model.date}"]`, model.date);
+    });
     topCenter.appendChild(dateEl);
   }
 
@@ -201,10 +215,23 @@ function renderMetadataPillCard(
   topRight.className = 'kf-top-right';
   const dot = document.createElement('span');
   dot.className = model.isValidStatus ? 'kf-status-dot' : 'kf-status-dot is-invalid';
-  dot.title = `状态：${model.statusText}`;
+  dot.title = `状态：${model.statusText}（点击检索同状态文档）`;
+  dot.style.cursor = 'pointer';
+  dot.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openObsidianSearchQuery(plugin, `["状态":"${model.statusText}"]`, model.statusText);
+  });
   topRight.appendChild(dot);
   for (const person of model.people) {
-    topRight.appendChild(createPill(person));
+    const personPill = createPill(person, 'is-clickable');
+    personPill.title = `点击检索 ${person} 关联文档`;
+    personPill.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openObsidianSearchQuery(plugin, `["关联人物":"${person}"]`, person);
+    });
+    topRight.appendChild(personPill);
   }
 
   top.append(topLeft, topCenter, topRight);
@@ -313,7 +340,17 @@ function renderMetadataPillCard(
     );
   }
   if (model.ratingLabel) {
-    bottomRight.appendChild(createPill(model.ratingLabel, 'is-amber'));
+    const ratingPill = createPill(model.ratingLabel, 'is-amber is-clickable');
+    ratingPill.title = `点击检索同评分文档：${model.ratingLabel}`;
+    ratingPill.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const query = rawRatingScore
+        ? `["评分":${rawRatingScore}]`
+        : `tag:#${model.ratingLabel.replace(/^#/, '')}`;
+      openObsidianSearchQuery(plugin, query, model.ratingLabel);
+    });
+    bottomRight.appendChild(ratingPill);
   }
 
   footer.append(bottomLeft, bottomRight);
@@ -336,8 +373,9 @@ export function registerMetadataPills(plugin: FeishuSyncPlugin): void {
     if (!model.longCode && !model.tagLabel && model.keywords.length === 0) return;
 
     const rawTagValue = asString(cache.frontmatter.标签);
+    const rawRatingScore = asString(cache.frontmatter.评分);
     for (const callout of callouts) {
-      callout.replaceWith(renderMetadataPillCard(plugin, model, rawTagValue));
+      callout.replaceWith(renderMetadataPillCard(plugin, model, rawTagValue, rawRatingScore));
     }
   });
 }
