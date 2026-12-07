@@ -295,6 +295,11 @@ function navigateToHeading(
 export function registerTocMindmap(plugin: FeishuSyncPlugin): void {
   plugin.registerMarkdownPostProcessor(async (el, ctx) => {
     const paragraphs = Array.from(el.querySelectorAll<HTMLParagraphElement>('p'));
+    for (const p of paragraphs) {
+      if (p.textContent?.trim() === '[Related]') {
+        p.classList.add('kf-toc-hidden');
+      }
+    }
     const tocParagraphs = paragraphs.filter((p) => p.textContent?.trim() === '[TOC]');
     if (tocParagraphs.length === 0) return;
 
