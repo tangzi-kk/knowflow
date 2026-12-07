@@ -196,7 +196,7 @@ export class FeishuSyncSettingTab extends PluginSettingTab {
 
     new Setting(el)
       .setName('隐藏系统属性')
-      .setDesc('在 Obsidian 属性栏隐藏 _sys_、长编码和同步字段，界面仅展示可读短编码')
+      .setDesc('在 Obsidian 属性栏隐藏 _sys_ 和飞书同步字段，保留长编码与短编码显示')
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.hideSystemProperties)
