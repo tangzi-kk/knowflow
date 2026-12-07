@@ -1,7 +1,7 @@
 import { Menu, Notice, TFile } from 'obsidian';
 import { TAG_NAMES, type Tag } from '@sync/shared';
 import type FeishuSyncPlugin from './main.js';
-import { openClearEncodingPanel, openTagAssignmentPanel } from './encodingUi.js';
+import { openClearEncodingPanel, openTagAssignmentPanel, isProtectedPath } from './encodingUi.js';
 
 export type StatusTone = 'blue' | 'amber' | 'purple' | 'green' | 'red';
 
@@ -202,6 +202,25 @@ function createClickableTagPill(
   return a;
 }
 
+function attachMiniRemoveX(
+  pill: HTMLElement,
+  title: string,
+  onRemove: () => void,
+): void {
+  pill.classList.add('has-remove-x');
+  const x = document.createElement('button');
+  x.type = 'button';
+  x.className = 'kf-pill-x';
+  x.textContent = '×';
+  x.title = title;
+  x.setAttribute('aria-label', title);
+  x.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onRemove();
+  });
+  pill.appendChild(x);
+}
 function createPill(text: string, className = ''): HTMLSpanElement {
   const span = document.createElement('span');
   span.className = className ? `kf-pill ${className}` : 'kf-pill';
@@ -301,6 +320,19 @@ function renderMetadataPillCard(
       );
       menu.showAtMouseEvent(event);
     });
+    attachMiniRemoveX(codePill, '移除编码', () => {
+      if (isProtectedPath(sourcePath)) {
+        void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+          fm.编码 = '';
+          fm.短编码 = '';
+        }).then(() => {
+          codePill.remove();
+          new Notice('已清除 YAML 编码');
+        });
+      } else {
+        openClearEncodingPanel(plugin, sourcePath);
+      }
+    });
     topLeft.appendChild(codePill);
   }
 
@@ -308,30 +340,20 @@ function renderMetadataPillCard(
   topCenter.className = 'kf-top-center';
   if (model.date) {
     const dateEl = createPill(model.date, 'is-date is-clickable');
-    dateEl.title = `左键检索同日文档；右键可清除日期`;
+    dateEl.title = `左键检索同日文档；点 × 清除日期`;
     dateEl.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
       openObsidianSearchQuery(plugin, `["日期":"${model.date}"]`, model.date);
     });
-    dateEl.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const menu = new Menu();
-      menu.addItem((item) =>
-        item
-          .setTitle(`🔍 检索同日文档（${model.date}）`)
-          .onClick(() => openObsidianSearchQuery(plugin, `["日期":"${model.date}"]`, model.date)),
-      );
-      menu.addItem((item) =>
-        item.setTitle('🗑️ 清除日期').onClick(() => {
-          void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
-            fm.日期 = '';
-            fm.日期索引 = [];
-          }).then(() => new Notice('已清除日期'));
-        }),
-      );
-      menu.showAtMouseEvent(event);
+    attachMiniRemoveX(dateEl, '清除日期', () => {
+      void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+        fm.日期 = '';
+        fm.日期索引 = [];
+      }).then(() => {
+        dateEl.remove();
+        new Notice('已清除日期');
+      });
     });
     topCenter.appendChild(dateEl);
   }
@@ -447,6 +469,15 @@ function renderMetadataPillCard(
       event.stopPropagation();
       openPartnerMenu(event, person);
     });
+    attachMiniRemoveX(personPill, `移除 ${person}`, () => {
+      void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+        const current = asStringList(fm.关联人物).map((p) => (p.startsWith('@') ? p : `@${p}`));
+        fm.关联人物 = current.filter((p) => p !== person);
+      }).then(() => {
+        personPill.remove();
+        new Notice(`已移除 ${person}`);
+      });
+    });
     topRight.appendChild(personPill);
   }
 
@@ -479,7 +510,7 @@ function renderMetadataPillCard(
           void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
             const target = kw.replace(/^#/, '');
             fm.关键词 = asStringList(fm.关键词).filter((k) => k.replace(/^#/, '') !== target);
-          });
+          }).then(() => kwPill.remove());
         }),
       );
       if (model.keywords.length > 1) {
@@ -492,6 +523,15 @@ function renderMetadataPillCard(
         );
       }
       menu.showAtMouseEvent(event);
+    });
+    attachMiniRemoveX(kwPill, `移除 ${kw}`, () => {
+      void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+        const target = kw.replace(/^#/, '');
+        fm.关键词 = asStringList(fm.关键词).filter((k) => k.replace(/^#/, '') !== target);
+      }).then(() => {
+        kwPill.remove();
+        new Notice(`已移除 ${kw}`);
+      });
     });
     mid.appendChild(kwPill);
   }
@@ -695,6 +735,18 @@ function renderMetadataPillCard(
     }
     menu.showAtMouseEvent(event);
   });
+  if (model.ratingLabel) {
+    attachMiniRemoveX(ratingPill, '清除评分', () => {
+      void updateNoteFrontmatter(plugin, sourcePath, (fm) => {
+        fm.评分 = '';
+        fm.评分_显示 = '';
+      }).then(() => {
+        ratingPill.textContent = '☆ 评分';
+        ratingPill.className = 'kf-pill is-add is-clickable';
+        new Notice('已清除评分');
+      });
+    });
+  }
   bottomRight.appendChild(ratingPill);
 
   footer.append(bottomLeft, bottomRight);
