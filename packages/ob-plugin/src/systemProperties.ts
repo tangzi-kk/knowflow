@@ -7,6 +7,7 @@ const LEGACY_SYSTEM_PROPERTY_KEYS = new Set([
   'feishu_title',
   'sync_hash',
   'sync_time',
+  'sync_meta_hash',
 ]);
 
 export const SYSTEM_PROPERTY_STYLE_ID = 'fstb-system-property-style';
@@ -26,12 +27,14 @@ body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-key="feishu_
 body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-key="feishu_title"],
 body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-key="sync_hash"],
 body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-key="sync_time"],
+body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-key="sync_meta_hash"],
 body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-key="编码"],
 body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-name="feishu_id"],
 body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-name="feishu_doc_id"],
 body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-name="feishu_title"],
 body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-name="sync_hash"],
 body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-name="sync_time"],
+body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-name="sync_meta_hash"],
 body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property[data-property-name="编码"],
 body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property:has(.metadata-property-key-input[value^="_sys_"]),
 body.${SYSTEM_PROPERTY_BODY_CLASS} .metadata-property:has(.metadata-property-key-input[aria-label^="_sys_"]),

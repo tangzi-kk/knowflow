@@ -111,9 +111,21 @@ export function mergeFrontmatterForUpdate(
     sync_time: syncTime,
     协议版本: PROTOCOL_VERSION,
   });
+  // 旧文件可能已经有完整字段但值为空；把新同步/规则得到的非空值补进去，
+  // 同时仍保留用户已经填写的非空值。
+  if (meta) {
+    for (const [key, value] of Object.entries(meta)) {
+      if (isBlankValue(merged[key]) && !isBlankValue(value)) merged[key] = value;
+    }
+  }
   const existingDocumentId = stringValue(merged.文档ID);
   merged.文档ID = UUID_RE.test(existingDocumentId) ? existingDocumentId : randomUUID();
   return merged as YAMLFrontmatter;
+}
+
+function isBlankValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return true;
+  return Array.isArray(value) && value.length === 0;
 }
 
 /** 移除值为空（undefined/null/''/空数组）的字段，避免污染 YAML。 */

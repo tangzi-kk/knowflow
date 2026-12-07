@@ -33,6 +33,12 @@ export interface FeishuSyncSettings {
   defaultNoteFolder: string;
   /** 是否隐藏同步使用的系统属性。 */
   hideSystemProperties: boolean;
+  /** 容器重编码时默认联动重排内部 Markdown 文档编码与 YAML。 */
+  containerReencodeIncludeDocs: boolean;
+  /** 待精炼废话池目录（相对 Vault 根目录）。 */
+  refinePoolDir: string;
+  /** 禅模式开启时是否默认启用简易打字机音效（仅音效，不开启可视化舞台）。 */
+  zenSimpleTypewriterSound: boolean;
   /** 最近活动，仅元数据，最多 50 条。 */
   recentActivity: RecentSync[];
   /** 升级时保留仍被运行版使用的未知字段。 */
@@ -51,6 +57,9 @@ export const DEFAULT_SETTINGS: FeishuSyncSettings = {
   spaceId: '',
   defaultNoteFolder: '3️⃣附件文件/Lark',
   hideSystemProperties: true,
+  containerReencodeIncludeDocs: true,
+  refinePoolDir: '0️⃣输入/🗑️待精炼废话池',
+  zenSimpleTypewriterSound: true,
   recentActivity: [],
   automaticRecognition: true,
   folderAutoEncodingWhitelist: [],

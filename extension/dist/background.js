@@ -967,7 +967,7 @@
   });
 
   // ../packages/shared/dist/yaml.js
-  var YAML_METADATA_DEFAULTS;
+  var YAML_METADATA_DEFAULTS, LEGACY_STATUS_MAP;
   var init_yaml = __esm({
     "../packages/shared/dist/yaml.js"() {
       "use strict";
@@ -993,6 +993,17 @@
         \u5173\u8054\u9879\u76EE: [],
         \u5173\u8054\u6587\u6863: [],
         \u5173\u8054\u4EBA\u7269: []
+      });
+      LEGACY_STATUS_MAP = Object.freeze({
+        \u6536\u96C6: "\u6536\u96C6",
+        \u6574\u7406\u4E2D: "\u6574\u7406\u4E2D",
+        \u8FDB\u884C\u4E2D: "\u6574\u7406\u4E2D",
+        \u5DF2\u6D88\u5316: "\u5DF2\u6D88\u5316",
+        \u5DF2\u5B8C\u6210: "\u5DF2\u6D88\u5316",
+        \u5B8C\u6210: "\u5DF2\u6D88\u5316",
+        \u5E94\u7528\u4E2D: "\u5E94\u7528\u4E2D",
+        \u5DF2\u5F52\u6863: "\u5DF2\u5F52\u6863",
+        \u5F52\u6863: "\u5DF2\u5F52\u6863"
       });
     }
   });

@@ -17,12 +17,19 @@ export type FixedVaultArea =
 
 /** 当前 Vault 的固定根目录；保留旧名称别名只用于识别，不会主动改名。 */
 export const FIXED_ROOTS = Object.freeze({
-  guide: ['🪧导引'],
+  guide: ['🧭导引', '🪧导引', '导引'],
   input: ['0️⃣输入'],
-  knowledge: ['1️⃣🗃知识池', '1️⃣知识池', '2️⃣🗃知识池'],
+  knowledge: ['1️⃣📚知识池', '1️⃣🗃知识池', '1️⃣知识池', '2️⃣🗃知识池'],
   output: ['2️⃣输出', '1️⃣输出'],
   attachments: ['3️⃣附件文件'],
 } as const);
+
+export const DEFAULT_INPUT_DIR = '0️⃣输入/💡碎片输入_闪念';
+
+export const PROTECTED_EXTENSIONS = Object.freeze(['.canvas', '.excalidraw.md', '.drawing.md']);
+
+export const CONFLICT_COPY_RE = /(?:\s*\(\d+\)|_conflict|sync-conflict|副本)\.md$/i;
+export const UNTITLED_DRAFT_RE = /^(?:未命名|Untitled)(?:\s*\d+)?$/i;
 
 const FIXED_ROOT_BY_NAME = new Map<string, FixedVaultArea>([
   ...FIXED_ROOTS.guide.map((name) => [name, 'guide'] as const),
@@ -57,15 +64,93 @@ export function fixedVaultArea(path: string): FixedVaultArea {
   return FIXED_ROOT_BY_NAME.get(normalized.split('/')[0]) ?? 'other';
 }
 
-/** 导引、附件、隐藏路径和 AGENTS 相关路径永远不进入自动文档编码。 */
+/** 检测是否多端同步冲突副本（熔断过滤） */
+export function isConflictCopy(path: string): boolean {
+  return CONFLICT_COPY_RE.test(path);
+}
+
+/** 检测是否未命名草稿（静默期） */
+export function isUntitledDraft(basename: string, content?: string): boolean {
+  const cleanName = basename.replace(/\.md$/i, '').trim();
+  if (UNTITLED_DRAFT_RE.test(cleanName)) return true;
+  if (content !== undefined && content.trim().length === 0) return true;
+  return false;
+}
+
+/** 检测 Frontmatter 是否声明豁免标记 */
+export function hasExemptionFlag(frontmatter?: Record<string, unknown> | null): boolean {
+  if (!frontmatter) return false;
+  const flag = frontmatter['豁免标记'] ?? frontmatter['豁免'] ?? frontmatter['exempt'] ?? frontmatter['exemption'];
+  return flag === true || String(flag).toLowerCase() === 'true';
+}
+
+import type { Tag } from '@sync/shared';
+
+/** 导引、附件、白板、画板、隐藏路径和 AGENTS 相关路径永远不进入自动文档编码。 */
 export function isAlwaysProtectedPath(path: string): boolean {
   const normalized = normalizeStructurePath(path);
   if (!normalized) return true;
+  const lower = normalized.toLowerCase();
+  for (const ext of PROTECTED_EXTENSIONS) {
+    if (lower.endsWith(ext)) return true;
+  }
   const segments = normalized.split('/');
   if (segments.some((segment) => segment.startsWith('.'))) return true;
+  if (segments.some((segment) => /^_?assets$/i.test(segment))) return true;
   if (segments.some((segment) => segment === 'AGENTS' || segment === 'AGENTS.md')) return true;
+  if (segments.some((segment) => segment.toLowerCase() === 'excalidraw')) return true;
+  if (isConflictCopy(normalized)) return true;
   const area = fixedVaultArea(normalized);
   return area === 'guide' || area === 'attachments';
+}
+
+/** 检查新建文件是否位于根目录或禁止散落处 */
+export function isScatterDropPath(path: string): boolean {
+  const normalized = normalizeStructurePath(path);
+  if (!normalized) return false;
+  if (isAlwaysProtectedPath(normalized)) return false;
+
+  const segments = normalized.split('/');
+  // 1. 根目录下的孤立文档（排除根目录保护文件如 AGENTS.md）
+  if (segments.length === 1) return true;
+
+  const area = fixedVaultArea(normalized);
+  // 2. 非法一级根目录（不在五大核心区内）
+  if (area === 'other') return true;
+
+  // 3. 散落在 0️⃣输入 或 1️⃣📚知识池 根级，未进入二级语义容器的孤立文件
+  if ((area === 'input' || area === 'knowledge') && segments.length === 2) {
+    return true;
+  }
+
+  return false;
+}
+
+/** 根据所在容器推断所属协议标签（用于跨区跃迁与容器落点审计） */
+export function containerDefaultTag(path: string): Tag | null {
+  const normalized = normalizeStructurePath(path);
+  if (!normalized) return null;
+  const segments = normalized.split('/');
+  if (segments.length < 2) return null;
+  const container = segments[1];
+
+  if (container.includes('闪念') || container.includes('待筛选')) return 'S';
+  if (container.includes('项目')) return 'X';
+  if (container.includes('经验') || container.includes('技能')) return 'J';
+  if (container.includes('方法') || container.includes('成长')) return 'L';
+  if (container.includes('观点') || container.includes('灵感')) return 'Q';
+  if (
+    container.includes('知识池')
+    || container.includes('正财')
+    || container.includes('偏财')
+    || container.includes('正印')
+    || container.includes('偏印')
+    || container.includes('正宫')
+    || container.includes('伤宫')
+  ) {
+    return 'Z';
+  }
+  return null;
 }
 
 /**

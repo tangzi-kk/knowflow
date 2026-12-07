@@ -77,6 +77,7 @@ export {
   inspectFrontmatter,
   assembleFile,
   withCompleteFrontmatter,
+  normalizeFrontmatterRecord,
   YAML_METADATA_DEFAULTS,
 } from './yaml.js';
 export type { FrontmatterInspection } from './yaml.js';
@@ -87,7 +88,11 @@ export {
   calloutXmlToMeta,
   feishuCalloutToOB,
   convertFeishuCalloutsToOB,
+  convertRawCalloutsInMarkdown,
+  convertRawCalloutsInNote,
+  convertRawGridsInMarkdown,
   obCalloutToFeishu,
   convertOBCalloutsToFeishu,
 } from './callout.js';
+export type { RawCalloutConversion } from './callout.js';
 export { unwrapLarkEnvelope } from './larkEnvelope.js';

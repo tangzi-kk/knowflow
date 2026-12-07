@@ -18,7 +18,7 @@ import {
 import { generateSyncToken, migrateSettings } from './settingsMigration.js';
 import { FeishuSyncSettingTab } from './settingsTab.js';
 import { startServer, type ServerDeps, type RouteHandler } from './server.js';
-import { disableCli, enableCli, resolveCli } from './lark/cli.js';
+import { disableCli, enableCli, renameWikiNode, resolveCli } from './lark/cli.js';
 import { createStatusHandler } from './handlers/statusHandler.js';
 import { createTreeHandler } from './handlers/treeHandler.js';
 import { createFetchHandler } from './handlers/fetchHandler.js';
@@ -56,10 +56,30 @@ import {
   normalizeFolderPath,
   previewFolderEncodingGroup,
 } from './folderEncoding.js';
-import { isProtectedDocumentPath } from './vaultStructure.js';
+import {
+  DEFAULT_INPUT_DIR,
+  fixedVaultArea,
+  isProtectedDocumentPath,
+  isScatterDropPath,
+  isUntitledDraft,
+} from './vaultStructure.js';
+import {
+  datePrefixFromDate,
+  deriveShortEncoding,
+  expandShortEncoding,
+  FILE_PREFIX_RE,
+  FULL_ENCODING_RE,
+  SHORT_ENCODING_RE,
+  SHORT_FILE_PREFIX_RE,
+} from './knowledgeContract.js';
+import { logAuditEvent, logSaveEvent } from './saveLogger.js';
+import { recordTombstone } from './tombstoneRegistry.js';
+import { assembleFile, inspectFrontmatter } from '@sync/shared';
+import { refreshMapping } from './mapping.js';
+import { loadMapping, rebaseMappingPaths } from './metadataMapping.js';
 
 const DEFAULT_CAPTURE_PROPOSALS = true;
-const PROTECTED_RECOGNITION_PATH_RE = /^(?:(?:.*\/)?AGENTS(?:\.md)?$|🪧导引(?:\/|$)|3️⃣附件文件(?:\/|$)|\.[^/]+(?:\/|$))/;
+const PROTECTED_RECOGNITION_PATH_RE = /^(?:(?:.*\/)?AGENTS(?:\.md)?$|(?:🧭导引|🪧导引)(?:\/|$)|3️⃣附件文件(?:\/|$)|\.[^/]+(?:\/|$))/;
 
 export class FeishuSyncPlugin extends Plugin {
   settings!: FeishuSyncSettings;
@@ -73,7 +93,8 @@ export class FeishuSyncPlugin extends Plugin {
   private automaticRecognitionTimer?: ReturnType<typeof setTimeout>;
   private automaticRecognitionPaths = new Set<string>();
   private automaticRecognitionTail: Promise<void> = Promise.resolve();
-  private automaticRecognitionIgnore = new Map<string, number>();
+  readonly automaticRecognitionIgnore = new Map<string, number>();
+  private crossAreaTransitionPaths = new Set<string>();
   private automaticRecognitionReady = false;
   private automaticFolderEncodingTimer?: ReturnType<typeof setTimeout>;
   private automaticFolderEncodingPaths = new Set<string>();
@@ -112,6 +133,7 @@ export class FeishuSyncPlugin extends Plugin {
         for (const event of events) {
           document.dispatchEvent(new CustomEvent('knowflow:sync-event', { detail: event }));
         }
+        await this.pushbackKnowledgeEvents(events);
       },
     });
     this.registerAutomaticRecognition();
@@ -122,9 +144,9 @@ export class FeishuSyncPlugin extends Plugin {
       this.state.larkCliResolved = larkInfo.path;
       this.state.larkCliVersion = larkInfo.version;
       process.env.__LARK_CLI_PATH__ = larkInfo.path;
-      console.log(`[fs-TB] lark-cli: ${larkInfo.version} @ ${larkInfo.path}`);
+      console.log(`[KnowFlow] lark-cli: ${larkInfo.version} @ ${larkInfo.path}`);
     } else {
-      console.warn('[fs-TB] lark-cli not found (need >= 1.0.52)');
+      console.warn('[KnowFlow] lark-cli not found (need >= 1.0.52)');
     }
 
     // 设置页
@@ -143,17 +165,29 @@ export class FeishuSyncPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.automaticRecognitionReady = true;
       cleanupImageCache(this, this.settings.cacheCleanup).catch(() => {});
-      void this.reconcileAutomaticFolderContainers();
+      // 先刷新目录映射，再整理本地容器；当前目录权威是 Obsidian，
+      // 启动时发现的标题差异会回写到对应 Wiki 节点。
+      void (async () => {
+        if (this.settings.spaceId) {
+          try {
+            await refreshMapping(this.app, this.settings.spaceId);
+          } catch (error) {
+            console.warn('[KnowFlow] knowledge-base mapping refresh failed:', error);
+          }
+          await this.reconcileFeishuDirectoryNames();
+        }
+        await this.reconcileAutomaticFolderContainers();
+      })();
     });
 
-    console.log(`[fs-TB] ${this.manifest.version} loaded on port ${this.settings.port}`);
+    console.log(`[KnowFlow] ${this.manifest.version} loaded on port ${this.settings.port}`);
   }
 
   private registerUi(label: string, register: () => void): void {
     try {
       register();
     } catch (error) {
-      console.error(`[fs-TB] 注册${label}失败：`, error);
+      console.error(`[KnowFlow] 注册${label}失败：`, error);
       new Notice(`⚠️ ${label}注册失败，其余功能不受影响`);
     }
   }
@@ -188,7 +222,7 @@ export class FeishuSyncPlugin extends Plugin {
       await this.stopServer();
       this.stopServer = undefined;
     }
-    console.log('[fs-TB] unloaded');
+    console.log('[KnowFlow] unloaded');
   }
 
   async loadSettings(): Promise<boolean> {
@@ -216,17 +250,222 @@ export class FeishuSyncPlugin extends Plugin {
   }
 
   private registerAutomaticRecognition(): void {
-    this.registerEvent(this.app.vault.on('create', (file) => {
-      if (file instanceof TFolder) this.queueAutomaticFolderEncoding(file);
-      else this.queueAutomaticRecognition(file);
+    this.registerEvent(this.app.vault.on('create', async (file) => {
+      if (file instanceof TFolder) {
+        this.queueAutomaticFolderEncoding(file);
+        return;
+      }
+      if (!(file instanceof TFile) || !file.path.toLowerCase().endsWith('.md')) return;
+
+      void logSaveEvent(this.app.vault.adapter, {
+        action: 'file-created',
+        path: file.path,
+        bytes: file.stat?.size,
+      });
+
+      // 1. 全局/意外新建拦截归位至 0️⃣输入/💡碎片输入_闪念/
+      if (isScatterDropPath(file.path)) {
+        const targetParent = DEFAULT_INPUT_DIR;
+        if (!(await this.app.vault.adapter.exists(targetParent))) {
+          if (this.app.vault.adapter.mkdir) await this.app.vault.adapter.mkdir(targetParent);
+        }
+        const targetPath = await findAvailableScatterPath(this.app.vault.adapter, targetParent, file.name);
+        this.automaticRecognitionIgnore.set(file.path, Date.now() + 5000);
+        this.automaticRecognitionIgnore.set(targetPath, Date.now() + 5000);
+        try {
+          const fileManager = (this.app as any).fileManager;
+          if (fileManager?.renameFile) {
+            await fileManager.renameFile(file, targetPath);
+          } else {
+            await this.app.vault.rename(file, targetPath);
+          }
+          void logSaveEvent(this.app.vault.adapter, {
+            action: 'scatter-intercept-relocated',
+            path: targetPath,
+            details: `从 ${file.path} 拦截归拢至闪念输入区`,
+            status: 'relocated',
+          });
+          new Notice(`📥 新建文档已自动归拢至：${targetPath}`);
+        } catch (err) {
+          console.warn('[KnowFlow] scatter relocation failed:', err);
+        }
+      }
+
+      // 2. 未命名静默期检查
+      if (isUntitledDraft(file.basename)) {
+        void logSaveEvent(this.app.vault.adapter, {
+          action: 'draft-quarantine',
+          path: file.path,
+          status: 'quarantined',
+          details: '未命名草稿进入静默期，挂起不分配流水号',
+        });
+        return;
+      }
+
+      this.queueAutomaticRecognition(file);
     }));
+
     this.registerEvent(this.app.vault.on('modify', (file) => {
-      if (!(file instanceof TFolder)) this.queueAutomaticRecognition(file);
+      if (file instanceof TFile && file.path.toLowerCase().endsWith('.md')) {
+        void logSaveEvent(this.app.vault.adapter, {
+          action: 'file-modified',
+          path: file.path,
+          bytes: file.stat?.size,
+        });
+        if (isUntitledDraft(file.basename)) return;
+        this.queueAutomaticRecognition(file);
+      }
     }));
-    this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
-      if (file instanceof TFolder) this.queueAutomaticFolderEncoding(file, oldPath);
-      else this.queueAutomaticRecognition(file);
+
+    this.registerEvent(this.app.vault.on('rename', async (file, oldPath) => {
+      if (file instanceof TFolder) {
+        this.queueAutomaticFolderEncoding(file, oldPath);
+        void this.handleFolderBatchMove(file, oldPath);
+        return;
+      }
+      if (file instanceof TFile && file.path.toLowerCase().endsWith('.md')) {
+        void logSaveEvent(this.app.vault.adapter, {
+          action: 'file-renamed',
+          path: file.path,
+          details: `从 ${oldPath} 重命名/移动`,
+        });
+        await this.handleFileMoveOrRename(file, oldPath);
+      }
     }));
+
+    this.registerEvent(this.app.vault.on('delete', async (file) => {
+      if (file instanceof TFile && file.path.toLowerCase().endsWith('.md')) {
+        void logSaveEvent(this.app.vault.adapter, {
+          action: 'file-deleted',
+          path: file.path,
+        });
+        // 墓碑锁定：废号绝不回收
+        const cache = (this.app.metadataCache as any)?.getFileCache?.(file);
+        const yamlCode = typeof cache?.frontmatter?.编码 === 'string' ? cache.frontmatter.编码.trim() : '';
+        const yamlShortCode = typeof cache?.frontmatter?.短编码 === 'string' ? cache.frontmatter.短编码.trim() : '';
+        const docId = typeof cache?.frontmatter?.文档ID === 'string' ? cache.frontmatter.文档ID.trim() : '';
+        const fullCode = file.basename.match(FILE_PREFIX_RE)?.[1] ?? (FULL_ENCODING_RE.test(yamlCode) ? yamlCode : '');
+        const shortCode = file.basename.match(SHORT_FILE_PREFIX_RE)?.[1] ?? (SHORT_ENCODING_RE.test(yamlShortCode) ? yamlShortCode : '');
+
+        const finalCode = fullCode || (shortCode ? expandShortEncoding(shortCode, datePrefixFromDate(cache?.frontmatter?.日期)) : '');
+        const finalShortCode = shortCode || (finalCode ? deriveShortEncoding(finalCode) : '');
+
+        if (finalCode) {
+          await recordTombstone(this.app.vault.adapter, {
+            code: finalCode,
+            shortCode: finalShortCode,
+            documentId: docId || undefined,
+            originalPath: file.path,
+            deletedAt: new Date().toISOString(),
+          });
+          void logAuditEvent(this.app.vault.adapter, {
+            kind: 'tombstone',
+            action: 'tombstone-lock',
+            path: file.path,
+            status: 'committed',
+            details: `删除文档编码 ${finalCode}（短码 ${finalShortCode}）永久锁定为墓碑`,
+          });
+        }
+      }
+    }));
+  }
+
+  private async handleFolderBatchMove(folder: TFolder, oldPath: string): Promise<void> {
+    const normalizedOld = oldPath.replace(/^\/+|\/+$/g, '');
+    const normalizedNew = folder.path.replace(/^\/+|\/+$/g, '');
+    if (normalizedOld === normalizedNew) return;
+
+    await this.syncCoordinator.run('knowledge:folder-batch-move', undefined, async () => {
+      const markdownFiles: TFile[] = [];
+      const collect = (item: TAbstractFile) => {
+        if (item instanceof TFile && item.extension === 'md') markdownFiles.push(item);
+        else if (item instanceof TFolder) item.children.forEach(collect);
+      };
+      collect(folder);
+
+      const renames = [{ oldPath: normalizedOld, newPath: normalizedNew }];
+      await rebaseMappingPaths(this.app, renames);
+
+      for (const mdFile of markdownFiles) {
+        try {
+          this.automaticRecognitionIgnore.set(mdFile.path, Date.now() + 5000);
+          const content = await this.app.vault.read(mdFile);
+          const inspected = inspectFrontmatter(content);
+          if (inspected.status === 'valid' && inspected.frontmatter) {
+            const fm = { ...inspected.frontmatter };
+            const relative = mdFile.path.replace(/\.md$/i, '');
+            if (fm.输入 !== relative) {
+              fm.输入 = relative;
+              const newContent = assembleFile(fm, inspected.body, {
+                hasBom: inspected.hasBom,
+                lineEnding: inspected.lineEnding,
+              });
+              await this.app.vault.modify(mdFile, newContent);
+            }
+          }
+        } catch (err) {
+          console.warn(`[KnowFlow] batch heal path failed for ${mdFile.path}:`, err);
+        }
+      }
+      void logSaveEvent(this.app.vault.adapter, {
+        action: 'folder-batch-move',
+        path: folder.path,
+        details: `整目录移动自愈 ${markdownFiles.length} 篇子文档路径`,
+      });
+    });
+  }
+
+  private async handleFileMoveOrRename(file: TFile, oldPath: string): Promise<void> {
+    const oldArea = fixedVaultArea(oldPath);
+    const newArea = fixedVaultArea(file.path);
+    const movedBetweenFolders = oldPath.split('/').slice(0, -1).join('/') !== file.path.split('/').slice(0, -1).join('/');
+
+    // 跨区跃迁（如输入到输出）：触发重新审计取号
+    if (oldArea !== newArea && oldArea !== 'other' && newArea !== 'other') {
+      void logAuditEvent(this.app.vault.adapter, {
+        kind: 'knowledge',
+        action: 'cross-area-transition',
+        path: file.path,
+        status: 'committed',
+        details: `跨区跃迁：从 ${oldArea} 跃迁至 ${newArea}，触发标签与序号重新审计`,
+      });
+      this.crossAreaTransitionPaths.add(file.path);
+      this.queueAutomaticRecognition(file);
+      return;
+    }
+
+    // 单文档移动自愈 YAML 输入相对路径
+    if (movedBetweenFolders) {
+      try {
+        const content = await this.app.vault.read(file);
+        const inspected = inspectFrontmatter(content);
+        if (inspected.status === 'valid' && inspected.frontmatter) {
+          const fm = { ...inspected.frontmatter };
+          const relative = file.path.replace(/\.md$/i, '');
+          if (fm.输入 !== relative) {
+            fm.输入 = relative;
+            const newContent = assembleFile(fm, inspected.body, {
+              hasBom: inspected.hasBom,
+              lineEnding: inspected.lineEnding,
+            });
+            this.automaticRecognitionIgnore.set(file.path, Date.now() + 5000);
+            await this.app.vault.modify(file, newContent);
+            void logSaveEvent(this.app.vault.adapter, {
+              action: 'self-heal-input-path',
+              path: file.path,
+              details: `自愈输入路径: ${relative}`,
+            });
+          }
+        }
+      } catch (err) {
+        console.warn(`[KnowFlow] file move path self-heal failed for ${file.path}:`, err);
+      }
+    }
+
+    // 重命名后若是草稿则跳过；若是用户误删短编码或初稿起名完成，则触发自动识别
+    if (!isUntitledDraft(file.basename)) {
+      this.queueAutomaticRecognition(file);
+    }
   }
 
   private queueAutomaticFolderEncoding(folder: TFolder, previousPath?: string): void {
@@ -311,6 +550,7 @@ export class FeishuSyncPlugin extends Plugin {
           this.automaticFolderEncodingIgnore.set(item.newPath, expiresAt);
         }
         const result = await commitFolderEncodingGroup(this.app, preview);
+        await this.syncFolderEncodingToFeishu(result.preview.items);
         changedFolders += result.preview.items.filter((item) => item.changed).length;
         changedContainers += 1;
         this.recordActivity({
@@ -354,7 +594,7 @@ export class FeishuSyncPlugin extends Plugin {
         if (options.notify !== false) {
           new Notice(`⚠️ 文件夹自动编码失败：${messageOf(error)}；可右键手动设置`);
         }
-        console.warn('[fs-TB] automatic folder encoding failed:', error);
+        console.warn('[KnowFlow] automatic folder encoding failed:', error);
       }
     }
     return { changedFolders, changedContainers };
@@ -383,17 +623,31 @@ export class FeishuSyncPlugin extends Plugin {
     if (paths.length === 0 || !this.knowledgeWorkflow) return;
     this.automaticRecognitionTail = this.automaticRecognitionTail
       .catch(() => {})
-      .then(() => this.processAutomaticRecognition(paths));
+      .then(() => this.processAutomaticRecognitionChunked(paths));
     await this.automaticRecognitionTail;
+  }
+
+  private async processAutomaticRecognitionChunked(paths: string[]): Promise<void> {
+    const CHUNK_SIZE = 30;
+    for (let i = 0; i < paths.length; i += CHUNK_SIZE) {
+      const chunk = paths.slice(i, i + CHUNK_SIZE);
+      await this.processAutomaticRecognition(chunk);
+      if (i + CHUNK_SIZE < paths.length) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
   }
 
   private async processAutomaticRecognition(paths: string[]): Promise<void> {
     try {
+      const crossAreaPaths = [...this.crossAreaTransitionPaths];
       const plan = await this.knowledgeWorkflow.previewTargets(paths, {
         kind: paths.length > 1 ? 'selection' : 'file',
         depth: 'direct',
         mode: 'auto',
+        crossAreaPaths,
       });
+      for (const p of paths) this.crossAreaTransitionPaths.delete(p);
       // 自动模式会把每个冲突同时记录为 blocker 和 conflict；以 blocker 计数，避免同一篇重复提示。
       const skipped = plan.blockedReasons.length;
       if (plan.items.length === 0) {
@@ -412,6 +666,21 @@ export class FeishuSyncPlugin extends Plugin {
       }
 
       const result = await this.commitAutomaticKnowledgePlan(plan);
+      if (result.deliveryErrors.length > 0) {
+        this.recordActivity({
+          time: new Date().toISOString(),
+          kind: 'system',
+          status: 'failed',
+          action: 'automatic-recognition',
+          path: paths[0],
+          errorCode: 'AUTOMATIC_PUSHBACK_FAILED',
+        });
+        new Notice(
+          `⚠️ 本地自动编码已完成，但飞书回写失败：${result.deliveryErrors[0]}`
+          + '；可重试回写当前文件',
+        );
+        return;
+      }
       this.recordActivity({
         time: new Date().toISOString(),
         kind: 'system',
@@ -435,7 +704,7 @@ export class FeishuSyncPlugin extends Plugin {
         errorCode: 'KNOWLEDGE_AUTO_COMMIT_FAILED',
       });
       new Notice(`⚠️ 自动编码失败：${messageOf(error)}；请右键手动修正`);
-      console.warn('[fs-TB] automatic recognition failed:', error);
+      console.warn('[KnowFlow] automatic recognition failed:', error);
     }
   }
 
@@ -447,6 +716,210 @@ export class FeishuSyncPlugin extends Plugin {
       this.automaticRecognitionIgnore.set(item.newPath, expiresAt);
     }
     return this.knowledgeWorkflow.commitPlan(plan.operationId);
+  }
+
+  /** 自动编码/整理完成后，把已绑定文档的 YAML 元数据同步到飞书卡片。 */
+  private async pushbackKnowledgeEvents(events: readonly {
+    path: string;
+    operationId: string;
+  }[]): Promise<void> {
+    const failures: string[] = [];
+    for (const event of events) {
+      const file = this.app.vault.getAbstractFileByPath(event.path);
+      if (!(file instanceof TFile)) continue;
+      let content: string;
+      try {
+        content = await this.app.vault.read(file);
+      } catch {
+        continue;
+      }
+      if (!extractFeishuId(content)) continue;
+      try {
+        const handler = createPushbackHandler({
+          app: this.app,
+          settings: this.settings,
+          notice: (message) => new Notice(message),
+        });
+        const key = await this.documentCoordinationKey(undefined, event.path);
+        await this.syncCoordinator.run(key, event.operationId, () => handler({
+          method: 'POST',
+          url: '/pushback',
+          path: '/pushback',
+          query: new URLSearchParams(),
+          body: { path: event.path },
+          token: '',
+        }));
+      } catch (error) {
+        const message = messageOf(error);
+        failures.push(`${event.path}：${message}`);
+        this.recordActivity({
+          time: new Date().toISOString(),
+          kind: 'pushback',
+          status: 'failed',
+          action: 'automatic-knowledge-pushback',
+          path: event.path,
+          errorCode: (error as { code?: unknown })?.code ?? 'AUTOMATIC_PUSHBACK_FAILED',
+        });
+      }
+    }
+    if (failures.length > 0) {
+      throw new Error(`本地整理已完成，但飞书元数据回写失败：${failures.join('；')}`);
+    }
+  }
+
+  /**
+   * 文件夹容器事务提交后统一同步目录名称；自动事件和右键面板都必须走这里，
+   * 避免出现“本地已改名、右键路径没有回写”的分叉行为。
+   */
+  async syncFolderEncodingToFeishu(
+    items: readonly { folderPath: string; newPath: string; newName: string; changed: boolean }[],
+  ): Promise<{ failed: number }> {
+    const delivery = await this.syncFolderRenamesToFeishu(items);
+    const remoteByPath = new Map(delivery.renames.map((item) => [item.oldPath, item]));
+    await rebaseMappingPaths(this.app, items
+      .filter((item) => item.changed && item.newPath !== item.folderPath)
+      .map((item) => ({
+        oldPath: item.folderPath,
+        newPath: item.newPath,
+        feishuTitle: remoteByPath.get(item.folderPath)?.feishuTitle,
+      })));
+    return { failed: delivery.failed };
+  }
+
+  /** Obsidian 目录为当前来源时，把对应飞书 Wiki 节点标题改成同名。 */
+  private async syncFolderRenamesToFeishu(
+    items: readonly { folderPath: string; newPath: string; newName: string; changed: boolean }[],
+  ): Promise<{
+    renames: Array<{ oldPath: string; newPath: string; feishuTitle?: string }>;
+    failed: number;
+  }> {
+    if (!this.settings.spaceId) return { renames: [], failed: 0 };
+    const mapping = await loadMapping(this.app);
+    if (!mapping) return { renames: [], failed: 0 };
+    const remoteRenames: Array<{ oldPath: string; newPath: string; feishuTitle?: string }> = [];
+    let failed = 0;
+    for (const item of items) {
+      if (!item.changed || item.folderPath === item.newPath) continue;
+      const entry = mapping.mappings
+        .filter((candidate) => candidate.obPath === item.folderPath)
+        .sort((left, right) => right.obPath.length - left.obPath.length)[0];
+      if (!entry) continue;
+      try {
+        renameWikiNode(entry.feishuNodeToken, this.settings.spaceId, item.newName);
+        remoteRenames.push({
+          oldPath: item.folderPath,
+          newPath: item.newPath,
+          feishuTitle: item.newName,
+        });
+        this.recordActivity({
+          time: new Date().toISOString(),
+          kind: 'pushback',
+          status: 'succeeded',
+          action: 'automatic-folder-rename-pushback',
+          path: item.newPath,
+        });
+      } catch (error) {
+        failed += 1;
+        this.recordActivity({
+          time: new Date().toISOString(),
+          kind: 'pushback',
+          status: 'failed',
+          action: 'automatic-folder-rename-pushback',
+          path: item.newPath,
+          errorCode: (error as { code?: unknown })?.code ?? 'FOLDER_RENAME_PUSHBACK_FAILED',
+        });
+        new Notice(`⚠️ 本地目录已改名，但飞书目录回写失败：${messageOf(error)}`);
+      }
+    }
+    return { renames: remoteRenames, failed };
+  }
+
+  /**
+   * 当前阶段固定采用 Obsidian 目录名作为来源：启动时修复已有的远端标题差异。
+   * 根入口是本地与飞书之间的逻辑别名，不强行把 emoji 根名写到飞书；其余已
+   * 建立 node_token 映射的目录必须最终使用同一个可见名称。后续若切换权威方，
+   * 只需替换这一处策略，不改目录映射和同步协议。
+   */
+  private async reconcileFeishuDirectoryNames(): Promise<void> {
+    if (!this.settings.spaceId) return;
+    const mapping = await loadMapping(this.app);
+    if (!mapping) return;
+    const successful: Array<{ oldPath: string; newPath: string; feishuTitle?: string }> = [];
+    for (const entry of mapping.mappings) {
+      // 根入口是固定的本地→飞书逻辑映射，不是同名目录；隐藏、导引和附件整树保护。
+      if (!entry.obPath.includes('/') || isDirectoryRenameProtected(entry.obPath)) continue;
+      const local = this.app.vault.getAbstractFileByPath(entry.obPath);
+      if (!(local instanceof TFolder) || local.name === entry.feishuTitle) continue;
+      try {
+        renameWikiNode(entry.feishuNodeToken, this.settings.spaceId, local.name);
+        successful.push({
+          oldPath: entry.obPath,
+          newPath: entry.obPath,
+          feishuTitle: local.name,
+        });
+        this.recordActivity({
+          time: new Date().toISOString(),
+          kind: 'pushback',
+          status: 'succeeded',
+          action: 'directory-name-reconcile-pushback',
+          path: entry.obPath,
+        });
+      } catch (error) {
+        this.recordActivity({
+          time: new Date().toISOString(),
+          kind: 'pushback',
+          status: 'failed',
+          action: 'directory-name-reconcile-pushback',
+          path: entry.obPath,
+          errorCode: (error as { code?: unknown })?.code ?? 'DIRECTORY_NAME_RECONCILE_FAILED',
+        });
+        new Notice(`⚠️ 本地目录与飞书名称不一致，回写失败：${messageOf(error)}`);
+      }
+    }
+    await rebaseMappingPaths(this.app, successful);
+  }
+
+  /** 清空旧编码并按当前所在目录重新分配连续编码。 */
+  async reencodeFileToParent(file: TFile): Promise<void> {
+    if (!file || file.extension !== 'md' || isProtectedDocumentPath(file.path)) return;
+    try {
+      const content = await this.app.vault.read(file);
+      const inspected = inspectFrontmatter(content);
+      if (inspected.status === 'valid' && inspected.frontmatter) {
+        const fm = { ...inspected.frontmatter };
+        delete fm.编码;
+        delete fm.短编码;
+        const newContent = assembleFile(fm, inspected.body, {
+          hasBom: inspected.hasBom,
+          lineEnding: inspected.lineEnding,
+        });
+        this.automaticRecognitionIgnore.set(file.path, Date.now() + 3000);
+        await this.app.vault.modify(file, newContent);
+      }
+      const cleanName = file.basename
+        .replace(FILE_PREFIX_RE, '')
+        .replace(SHORT_FILE_PREFIX_RE, '')
+        .trim();
+      if (cleanName && cleanName !== file.basename) {
+        const dir = file.parent?.path ?? '';
+        const target = dir ? `${dir}/${cleanName}.md` : `${cleanName}.md`;
+        if (!(await this.app.vault.adapter.exists(target))) {
+          await (this.app.fileManager?.renameFile
+            ? this.app.fileManager.renameFile(file, target)
+            : this.app.vault.rename(file, target));
+          const moved = this.app.vault.getAbstractFileByPath(target);
+          if (moved instanceof TFile) {
+            this.automaticRecognitionIgnore.delete(moved.path);
+            this.queueAutomaticRecognition(moved);
+            return;
+          }
+        }
+      }
+      this.automaticRecognitionIgnore.delete(file.path);
+      this.queueAutomaticRecognition(file);
+    } catch (err) {
+      new Notice(`⚠️ 重新分配编码失败：${messageOf(err)}`);
+    }
   }
 
   async documentCoordinationKey(nodeToken?: string, path?: string): Promise<string> {
@@ -575,7 +1048,7 @@ export class FeishuSyncPlugin extends Plugin {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       new Notice(`❌ HTTP server 启动失败（端口 ${this.settings.port}）：${msg}`);
-      console.error('[fs-TB] server start failed:', err);
+      console.error('[KnowFlow] server start failed:', err);
     }
   }
 
@@ -640,6 +1113,14 @@ export class FeishuSyncPlugin extends Plugin {
   }
 
   private recordKnowledgeTransaction(result: KnowledgeTransactionResult): void {
+    void logAuditEvent(this.app.vault.adapter, {
+      kind: 'knowledge',
+      action: `transaction-${result.status}`,
+      operationId: result.operationId,
+      status: result.status === 'committed' ? 'committed' : result.status === 'rolled_back' ? 'rolled_back' : 'failed',
+      errorCode: result.status === 'rollback_failed' ? 'KNOWLEDGE_ROLLBACK_FAILED' : undefined,
+      details: `事务状态：${result.status}，变动文件数：${result.changedPaths.length}`,
+    });
     this.recordActivity({
       time: new Date().toISOString(),
       kind: 'system',
@@ -657,16 +1138,72 @@ export class FeishuSyncPlugin extends Plugin {
     this.settings.recentActivity = this.state.recentSyncs;
     this.activitySaveTail = this.activitySaveTail
       .then(() => this.saveSettings())
-      .catch((error) => console.warn('[fs-TB] activity persistence failed:', error));
+      .catch((error) => console.warn('[KnowFlow] activity persistence failed:', error));
+
+    const status = (record.status as string) || 'succeeded';
+    const action = (record.action as string) || 'activity';
+    const kind = (record.kind as string) || 'system';
+    const path = typeof record.path === 'string' ? record.path : undefined;
+    const errorCode = typeof record.errorCode === 'string' ? record.errorCode : undefined;
+
+    if (!action.startsWith('knowledge-')) {
+      void logAuditEvent(this.app.vault.adapter, {
+        time: typeof record.time === 'string' ? record.time : new Date().toISOString(),
+        kind,
+        action,
+        path,
+        status: status === 'succeeded' ? 'committed' : status === 'failed' ? 'failed' : 'blocked',
+        errorCode,
+        details: typeof record.details === 'string' ? record.details : undefined,
+      });
+    }
+
+    if (path) {
+      void logSaveEvent(this.app.vault.adapter, {
+        time: typeof record.time === 'string' ? record.time : new Date().toISOString(),
+        action,
+        path,
+        status: status === 'succeeded' ? 'success' : 'failed',
+        details: errorCode ? `[err:${errorCode}]` : (typeof record.details === 'string' ? record.details : undefined),
+      });
+    }
   }
 }
 
 // Obsidian 插件入口：必须默认导出 Plugin 子类
 export default FeishuSyncPlugin;
 
+async function findAvailableScatterPath(
+  adapter: { exists(path: string): Promise<boolean> },
+  dir: string,
+  fileName: string,
+): Promise<string> {
+  const cleanName = fileName.replace(/\.md$/i, '');
+  let targetPath = `${dir}/${cleanName}.md`;
+  if (!(await adapter.exists(targetPath))) return targetPath;
+
+  for (let index = 1; index <= 999; index++) {
+    const candidate = `${dir}/${cleanName} ${index}.md`;
+    if (!(await adapter.exists(candidate))) return candidate;
+  }
+  return `${dir}/${cleanName} ${Date.now()}.md`;
+}
+
 function isProtectedRecognitionPath(path: string): boolean {
   return PROTECTED_RECOGNITION_PATH_RE.test(path.replace(/^\/+/, ''))
     || isProtectedDocumentPath(path);
+}
+
+function isDirectoryRenameProtected(path: string): boolean {
+  const normalized = path.replace(/^\/+|\/+$/g, '');
+  return normalized.startsWith('.')
+    || normalized.includes('/.')
+    || normalized === '🪧导引'
+    || normalized.startsWith('🪧导引/')
+    || normalized === '🧭导引'
+    || normalized.startsWith('🧭导引/')
+    || normalized === '3️⃣附件文件'
+    || normalized.startsWith('3️⃣附件文件/');
 }
 
 function messageOf(error: unknown): string {

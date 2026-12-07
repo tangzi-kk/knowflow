@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildRemoteDocument } from '../src/remoteCanonical.ts';
+import { buildRemoteDocument, buildFallbackRemoteDocument } from '../src/remoteCanonical.ts';
 
 test('remote canonicalization produces one stable body hash and extracts identity', () => {
   const first = buildRemoteDocument('# Remote title\n\nBody', '<title id="obj_123"></title>', 'node_123');
@@ -56,4 +56,25 @@ test('Feishu escaped emphasis in a body callout is normalized before hashing', (
   const result = buildRemoteDocument(markdown, '<title id="obj_123"></title>', 'node_123');
   assert.equal(result.body.includes('**同步提示**'), true);
   assert.equal(result.body.includes('\\*\\*同步提示'), false);
+});
+
+test('buildFallbackRemoteDocument creates structured bitable index card with stable metadata', () => {
+  const result = buildFallbackRemoteDocument({
+    nodeToken: 'TG7NwLhLDiWmSykKk1vcLLWgnVh',
+    objToken: 'XVg2bmyZ3aUfO8sVHJscUztKnrg',
+    title: '✅时间&快乐表',
+    objType: 'bitable',
+  });
+
+  assert.equal(result.title, '✅时间&快乐表');
+  assert.equal(result.objToken, 'XVg2bmyZ3aUfO8sVHJscUztKnrg');
+  assert.equal(result.objType, 'bitable');
+  assert.ok(result.hash);
+  assert.equal(result.meta.feishu_type, 'bitable');
+  assert.equal(result.meta.feishu_url, 'https://feishu.cn/wiki/TG7NwLhLDiWmSykKk1vcLLWgnVh');
+  assert.ok(result.body.includes('# ✅时间&快乐表'));
+  assert.ok(result.body.includes('类型说明：飞书多维表格（仅生成索引卡片）'));
+  assert.ok(result.body.includes('https://feishu.cn/wiki/TG7NwLhLDiWmSykKk1vcLLWgnVh'));
+  assert.ok(result.body.includes('TG7NwLhLDiWmSykKk1vcLLWgnVh'));
+  assert.ok(result.body.includes('XVg2bmyZ3aUfO8sVHJscUztKnrg'));
 });

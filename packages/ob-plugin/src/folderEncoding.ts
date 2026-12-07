@@ -2,6 +2,8 @@ import type { App } from 'obsidian';
 import {
   ALLOWED_TAGS,
   datePrefixFromDate,
+  normalizeDomainThemeTitle,
+  stripEncodingPrefixes,
 } from './knowledgeContract.js';
 import {
   folderEncodingBlockedReason,
@@ -18,7 +20,7 @@ export const FOLDER_ENCODING_INDEX_PATH = '.feishu-sync/目录编码索引.json'
 export const FOLDER_SHORT_RE = /^([SXLZQJD])(\d{2})\s*·\s*(.+)$/;
 export const FOLDER_FULL_RE = /^(\d{2}_\d{4})_([SXLZQJD])_(\d{2})$/;
 
-const BUILTIN_EXCLUDED_RE = /^(?:(?:.*\/)?AGENTS\.md$|🪧导引(?:\/|$)|\.[^/]+(?:\/|$))/;
+const BUILTIN_EXCLUDED_RE = /^(?:(?:.*\/)?AGENTS\.md$|(?:🧭导引|🪧导引)(?:\/|$)|\.[^/]+(?:\/|$))/;
 
 interface FolderLike {
   path: string;
@@ -289,8 +291,9 @@ export async function commitFolderEncodingGroup(
     .filter((item) => item.changed && item.newPath !== item.folderPath)
     .map((item, index) => ({
       item,
-      temporaryPath: `${preview.parentPath ? `${preview.parentPath}/` : ''}.knowflow-folder-tmp-${Date.now()}-${index}`,
+      temporaryPath: `${preview.parentPath ? `${preview.parentPath}/` : ''}__knowflow_folder_tmp_${Date.now()}_${index}`,
       state: 'original' as 'original' | 'temporary' | 'final',
+      folderRef: undefined as unknown,
     }));
   const originalPaths = new Set(preview.items.map((item) => item.folderPath));
   for (const move of moves) {
@@ -306,11 +309,12 @@ export async function commitFolderEncodingGroup(
     for (const move of moves) {
       const folder = getFolder(app, move.item.folderPath);
       if (!folder) throw new Error(`文件夹不存在：${move.item.folderPath}`);
+      move.folderRef = folder;
       await app.vault.rename(folder as never, move.temporaryPath);
       move.state = 'temporary';
     }
     for (const move of moves) {
-      const folder = getFolder(app, move.temporaryPath);
+      const folder = getFolder(app, move.temporaryPath) ?? move.folderRef;
       if (!folder) throw new Error(`临时文件夹不存在：${move.temporaryPath}`);
       await app.vault.rename(folder as never, move.item.newPath);
       move.state = 'final';
@@ -321,7 +325,7 @@ export async function commitFolderEncodingGroup(
     for (const move of [...moves].reverse()) {
       if (move.state === 'original') continue;
       const currentPath = move.state === 'final' ? move.item.newPath : move.temporaryPath;
-      const folder = getFolder(app, currentPath);
+      const folder = getFolder(app, currentPath) ?? move.folderRef;
       if (!folder) continue;
       try {
         await app.vault.rename(folder as never, move.item.folderPath);
@@ -452,8 +456,8 @@ function nextFolderNumber(
 }
 
 function folderTitle(name: string): string {
-  return parseFolderShortCode(name)?.title
-    ?? name.replace(/^[SXLZQJD]\d{2}\s*·\s*/, '').trim();
+  const stripped = stripEncodingPrefixes(name);
+  return normalizeDomainThemeTitle(stripped) || stripped;
 }
 
 function compareFolderNames(left: FolderLike, right: FolderLike): number {

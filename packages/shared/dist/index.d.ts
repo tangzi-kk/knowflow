@@ -10,8 +10,9 @@ export { DEFAULT_PORT, TOKEN_HEADER, PROTOCOL_VERSION, SERVER_CAPABILITIES, REQU
 export { bodyHash, bodyHashAsync, metadataHash, isChanged } from './hash.js';
 export { sanitizeFilename, withMdExt, joinPath } from './filename.js';
 export { FEISHU_PROTO, extractTokenFromAuthcodeUrl, rewriteImagesToFeishuProto, extractImgTokenMapFromXml, extractImgTokensFromXml, extractFeishuImageTokens, alignFeishuImageTokens, feishuProtoToXml, } from './image.js';
-export { serializeFrontmatter, dumpCustomFrontmatter, parseFrontmatter, inspectFrontmatter, assembleFile, withCompleteFrontmatter, YAML_METADATA_DEFAULTS, } from './yaml.js';
+export { serializeFrontmatter, dumpCustomFrontmatter, parseFrontmatter, inspectFrontmatter, assembleFile, withCompleteFrontmatter, normalizeFrontmatterRecord, YAML_METADATA_DEFAULTS, } from './yaml.js';
 export type { FrontmatterInspection } from './yaml.js';
-export { stripVariationSelectors, unescapeFeishuTilde, metaToCalloutXml, calloutXmlToMeta, feishuCalloutToOB, convertFeishuCalloutsToOB, obCalloutToFeishu, convertOBCalloutsToFeishu, } from './callout.js';
+export { stripVariationSelectors, unescapeFeishuTilde, metaToCalloutXml, calloutXmlToMeta, feishuCalloutToOB, convertFeishuCalloutsToOB, convertRawCalloutsInMarkdown, convertRawCalloutsInNote, convertRawGridsInMarkdown, obCalloutToFeishu, convertOBCalloutsToFeishu, } from './callout.js';
+export type { RawCalloutConversion } from './callout.js';
 export { unwrapLarkEnvelope } from './larkEnvelope.js';
 //# sourceMappingURL=index.d.ts.map

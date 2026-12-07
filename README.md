@@ -33,6 +33,8 @@
 
 4.5.5 已完成二级容器自动整理、双端自动门禁和真实 Obsidian 插件升级验收；输入/知识池二级目录作为容器，容器内直接子文件夹按自然名称从 `01` 连续编号。详细记录见 [`4.5.5 验收记录`](docs/validation/4.5.5-acceptance.md)。
 
+当前目录同步规则：目录和 YAML 整理以 Obsidian 为主；已建立映射的目录发生重命名或与飞书不一致时，插件会把对应飞书 Wiki 节点改为本地可见名称。根入口仍按本地与飞书的逻辑别名映射，后续可再切换目录权威方。
+
 当前安装包：
 
 - Obsidian：`artifacts/fs-TB-Obsidian-4.5.5.zip`
@@ -44,6 +46,7 @@
 - AI 接手说明：[`docs/AI_HANDOFF.md`](docs/AI_HANDOFF.md)
 - 当前设计入口：[`docs/design/README.md`](docs/design/README.md)
 - 飞书 ↔ Obsidian 正式格式规范：[`docs/design/feishu-obsidian-format.md`](docs/design/feishu-obsidian-format.md)
+- 目录容器与重命名同步规则：[`docs/design/4.5-文件夹自动编码与白名单.md`](docs/design/4.5-文件夹自动编码与白名单.md)
 - 需求池：[`需求池.md`](需求池.md)；本地编辑页：[`需求编辑器.html`](需求编辑器.html)（产品需求直接保存，另可导出记忆候选与知识需求）
 - UI 原型：[`ui-prototype/README.md`](ui-prototype/README.md)
 

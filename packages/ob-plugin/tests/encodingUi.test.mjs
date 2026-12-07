@@ -17,13 +17,21 @@ test('one registrar owns the file explorer single and multi-selection menus', ()
   assert.equal((uiSource.match(/workspace\.on\(\s*['"]files-menu['"]/g) ?? []).length, 1);
   assert.match(uiSource, /source !== FILE_EXPLORER_SOURCE/);
   assert.match(uiSource, /file-explorer-context-menu/);
-  assert.match(uiSource, /修改此文档标签…/);
-  assert.match(uiSource, /修改此目录标签（含子目录）…/);
-  assert.match(uiSource, /整理此容器编码…/);
-  assert.match(uiSource, /剪藏到这里…/);
+  assert.match(uiSource, /修改标签与编码…/);
+  assert.match(uiSource, /按正文首行重命名…/);
+  assert.match(uiSource, /按当前目录重新分配编码/);
+  assert.match(uiSource, /修改容器内文档标签…/);
+  assert.match(uiSource, /重新编码此容器（目录 \+ 文档）…/);
+  assert.match(uiSource, /整理同级文件夹组编码…/);
+  assert.match(uiSource, /剪藏飞书文档到这里…/);
+  assert.match(uiSource, /筛选废话\/空文档到废话池/);
+  assert.match(uiSource, /openContainerReencodePanel/);
   assert.match(uiSource, /openFolderEncodingPanel/);
   assert.match(uiSource, /isFolderEncodingContainer\(target\.path\)/);
-  assert.match(uiSource, /修改所选内容标签/);
+  assert.match(uiSource, /重新编码所选文件夹组/);
+  assert.match(uiSource, /批量修改标签/);
+  assert.match(uiSource, /批量移入待精炼废话池/);
+  assert.match(uiSource, /显示 \/ 隐藏系统属性/);
   assert.doesNotMatch(uiSource, /KnowFlow：(?:剪藏|修改|调整)/);
   assert.match(uiSource, /openTagAssignmentPanel/);
   assert.match(uiSource, /tagOverride/);
@@ -34,6 +42,7 @@ test('one registrar owns the file explorer single and multi-selection menus', ()
 test('folder encoding treats the parent folder as a container and previews the whole sibling set', () => {
   assert.match(folderUiSource, /previewFolderEncodingGroup/);
   assert.match(folderUiSource, /commitFolderEncodingGroup/);
+  assert.match(folderUiSource, /syncFolderEncodingToFeishu/);
   assert.match(folderUiSource, /folderParentPath/);
   assert.match(folderUiSource, /isFolderEncodingContainer/);
   assert.match(folderUiSource, /const targetPath = isContainer \? undefined/);
@@ -123,6 +132,10 @@ test('folder create and rename events use the automatic folder encoding path', (
   assert.match(mainSource, /getAllLoadedFiles/);
   assert.match(mainSource, /pathsAreContainers: true/);
   assert.match(mainSource, /已自动整理 \$\{result\.changedFolders\} 个文件夹/);
+  assert.match(mainSource, /syncFolderRenamesToFeishu/);
+  assert.match(mainSource, /reconcileFeishuDirectoryNames/);
+  assert.match(mainSource, /renameWikiNode/);
+  assert.match(mainSource, /isDirectoryRenameProtected/);
 });
 
 test('correction UI defaults to short code and keeps full code behind details', () => {

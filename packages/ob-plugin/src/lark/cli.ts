@@ -424,26 +424,48 @@ export function resolveNodeTokenFromUrl(url: string): { node_token?: string; obj
 }
 
 /**
- * 获取 wiki 节点的 docx obj_token。
- * `wiki +node-get --node-token <url> --space-id <id>`
+ * 获取 wiki 节点的 obj_token 与元信息（包含 obj_type，如 docx / bitable）。
+ * `wiki +node-get --node-token <url> [--space-id <id>]`
  */
-export function getWikiNodeInfo(nodeToken: string, spaceId: string): { obj_token: string; title: string } | null {
+export function getWikiNodeInfo(
+  nodeToken: string,
+  spaceId?: string,
+): { obj_token: string; title: string; obj_type?: string } | null {
+  const tryParse = (raw: string) => {
+    try {
+      const data = JSON.parse(raw);
+      const node = data?.data?.node ?? data?.node ?? data?.data ?? data;
+      const objToken = node?.obj_token ?? data?.obj_token ?? '';
+      const title = node?.title ?? data?.title ?? '';
+      const objType = node?.obj_type ?? data?.obj_type ?? '';
+      if (objToken || title || objType) {
+        return { obj_token: objToken, title, obj_type: objType };
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  };
+
   try {
-    const output = run([
-      'wiki', '+node-get',
-      '--node-token', nodeToken,
-      '--space-id', spaceId,
-    ], { json: true });
-    const data = JSON.parse(output);
-    // 节点可能有 node 或直接是 obj_token
-    const objToken = data?.node?.obj_token ?? data?.obj_token ?? data?.obj_token;
-    const title = data?.node?.title ?? data?.title ?? '';
-    if (objToken) return { obj_token: objToken, title };
-    return null;
+    const args = ['wiki', '+node-get', '--node-token', nodeToken];
+    if (spaceId) args.push('--space-id', spaceId);
+    const output = run(args, { json: true });
+    const res = tryParse(output);
+    if (res) return res;
   } catch (err) {
+    if (spaceId) {
+      try {
+        const fallbackOutput = run(['wiki', '+node-get', '--node-token', nodeToken], { json: true });
+        const res = tryParse(fallbackOutput);
+        if (res) return res;
+      } catch {
+        // ignore
+      }
+    }
     console.warn('[sync/lark] wiki +node-get failed:', err);
-    return null;
   }
+  return null;
 }
 
 /**

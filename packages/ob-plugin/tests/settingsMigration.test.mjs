@@ -33,7 +33,7 @@ const { generateSyncToken, migrateSettings } = await import(
   pathToFileURL(path.join(compiledDirectory, 'settingsMigration.js')).href
 );
 
-test('manifest and package retain the fs-TB identity at 4.5.5', async () => {
+test('manifest and package use the knowflow identity at 4.6.0', async () => {
   const manifest = JSON.parse(await readFile(
     path.resolve(testDirectory, '../manifest.json'),
     'utf8',
@@ -43,8 +43,8 @@ test('manifest and package retain the fs-TB identity at 4.5.5', async () => {
     'utf8',
   ));
 
-  assert.equal(manifest.id, 'fs-TB');
-  assert.equal(manifest.version, '4.5.5');
+  assert.equal(manifest.id, 'knowflow');
+  assert.equal(manifest.version, '4.6.0');
   assert.equal(packageJson.version, manifest.version);
 });
 

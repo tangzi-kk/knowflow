@@ -37,12 +37,41 @@ export const ALLOWED_STATUSES = Object.freeze([...KNOWLEDGE_CONTRACT.statuses]);
 export const FULL_ENCODING_RE = new RegExp(KNOWLEDGE_CONTRACT.encoding.fullPattern);
 export const SHORT_ENCODING_RE = new RegExp(KNOWLEDGE_CONTRACT.encoding.shortPattern);
 export const FILE_PREFIX_RE =
-  /^(\d{2}_\d{4}_[SXLZQJD]_\d{2}_[a-z]\d+(?:[a-z]\d+)*)\s+/;
+  /^(\d{2}_\d{4}_[SXLZQJD]_\d{2}_[a-z]\d+(?:[a-z]\d+)*)(?:\s*[·•_\\-–—]\s*|\s+)/;
 export const LEGACY_FILE_PREFIX_RE =
-  /^(\d{2}_\d{4}_[SXLZQJD]_\d+(?:_[a-z]\d+)?)\s+/;
-/** 新版文件名只展示短编码；YAML 与同步事件仍保存完整编码。 */
+  /^(\d{2}_\d{4}_[SXLZQJD]_\d+(?:_[a-z]\d+)?)(?:\s*[·•_\\-–—]\s*|\s+)/;
+/** 新版文件名只展示短编码（短编码 · 标题）；YAML 与同步事件仍保存完整编码。 */
 export const SHORT_FILE_PREFIX_RE =
-  /^([SXLZQJD]\d{2}\.[a-z]\d+(?:[a-z]\d+)*)\s+/;
+  /^([SXLZQJD]\d{2,}(?:\.[a-z]\d+(?:[a-z]\d+)*)?)(?:\s*[·•_\\-–—]\s*|\s+)/;
+
+const LAYER_PREFIX_RE = /^(?:[a-c]\d+)\s*[·•]\s*/i;
+
+/** 循环剥离所有残留/多重编码前缀（如 `D01 · Z183 · 标题` 或 `S02 · a4 · 标题`）。 */
+export function stripEncodingPrefixes(name: string): string {
+  let current = String(name ?? '').trim();
+  for (let i = 0; i < 8; i += 1) {
+    const next = current
+      .replace(FILE_PREFIX_RE, '')
+      .replace(LEGACY_FILE_PREFIX_RE, '')
+      .replace(SHORT_FILE_PREFIX_RE, '')
+      .replace(LAYER_PREFIX_RE, '')
+      .trim();
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+/**
+ * 规范化标题中的汉字分隔符：将领域与主题之间混用的 ` · ` / `·` 清洗为全角 `｜`，
+ * 并保留英文词间正常空格，避免出现多个 ` · `。
+ */
+export function normalizeDomainThemeTitle(title: string): string {
+  let cleaned = String(title ?? '').trim();
+  cleaned = cleaned.replace(/([\u4e00-\u9fff\w\)）])\s*[·•]\s*([\u4e00-\u9fff])/gu, '$1｜$2');
+  cleaned = cleaned.replace(/\s*｜\s*/g, '｜').replace(/｜{2,}/g, '｜');
+  return cleaned.trim();
+}
 
 export function deriveShortEncoding(fullEncoding: string): string {
   if (!FULL_ENCODING_RE.test(fullEncoding)) {

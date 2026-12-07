@@ -6,11 +6,38 @@
  */
 import type { Plugin } from 'obsidian';
 import { Notice, Platform } from 'obsidian';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { run } from './lark/cli.js';
 import { validateImageToken } from './vaultPath.js';
 
 const CACHE_DIR = '.feishu-sync/cache';
+const CACHE_EXTENSIONS = ['.png', '.jpg', '.webp', '.gif', '.svg'] as const;
+
+/** 根据文件头魔数识别真实图片扩展名，未知格式默认回退 `.png`。 */
+export function detectImageExtension(bytes: Uint8Array): (typeof CACHE_EXTENSIONS)[number] {
+  if (bytes.length >= 8
+    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return '.png';
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return '.jpg';
+  }
+  if (bytes.length >= 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+    return '.gif';
+  }
+  if (bytes.length >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+    return '.webp';
+  }
+  const head = Buffer.from(bytes.subarray(0, 256)).toString('utf8').trimStart();
+  if (/^(?:<\?xml[\s\S]*?)?<svg[\s>]/i.test(head)) {
+    return '.svg';
+  }
+  return '.png';
+}
 
 /**
  * 注册图片渲染处理器。
@@ -105,12 +132,13 @@ async function resolveImage(plugin: Plugin, token: string): Promise<string | nul
 
 async function doResolveImage(plugin: Plugin, token: string): Promise<string | null> {
   const { adapter } = plugin.app.vault;
-  const ext = '.png'; // 飞书图片默认 png，无法预知格式，统一 png
-  const cachePath = `${CACHE_DIR}/${token}${ext}`;
 
-  // 命中缓存
-  if (await adapter.exists(cachePath)) {
-    return cachePath;
+  // 命中缓存（按常见图片格式依次检查）
+  for (const ext of CACHE_EXTENSIONS) {
+    const existing = `${CACHE_DIR}/${token}${ext}`;
+    if (await adapter.exists(existing)) {
+      return existing;
+    }
   }
 
   // 确保缓存目录存在
@@ -125,13 +153,30 @@ async function doResolveImage(plugin: Plugin, token: string): Promise<string | n
   // lark-cli 的 --output 只接受当前工作目录内的相对路径。
   // 让它在 Vault 根目录执行，既满足 CLI 安全校验，又保持缓存路径可由 Vault adapter 管理。
   const vaultBase = (adapter as { getBasePath?: () => string }).getBasePath?.() ?? process.cwd();
+  const tempPath = `${CACHE_DIR}/${token}.tmp`;
 
   try {
-    run(['docs', '+media-download', '--token', token, '--output', cachePath], {
+    run(['docs', '+media-download', '--token', token, '--output', tempPath], {
       cwd: vaultBase,
       timeout: 30000,
     });
-    return cachePath;
+    const absTemp = path.join(vaultBase, tempPath);
+    let realExt: (typeof CACHE_EXTENSIONS)[number] = '.png';
+    if (fs.existsSync(absTemp)) {
+      const fd = fs.openSync(absTemp, 'r');
+      try {
+        const buf = new Uint8Array(256);
+        const readBytes = fs.readSync(fd, buf, 0, buf.length, 0);
+        realExt = detectImageExtension(buf.subarray(0, readBytes));
+      } finally {
+        fs.closeSync(fd);
+      }
+      const finalPath = `${CACHE_DIR}/${token}${realExt}`;
+      const absFinal = path.join(vaultBase, finalPath);
+      fs.renameSync(absTemp, absFinal);
+      return finalPath;
+    }
+    return `${CACHE_DIR}/${token}.png`;
   } catch (err) {
     console.warn('[sync/image] media-download failed:', token, err);
     return null;

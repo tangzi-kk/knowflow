@@ -8,6 +8,7 @@ import {
   generateSyncToken,
   normalizeFolderAutoEncodingWhitelist,
 } from './settingsMigration.js';
+import { captureAuditLogs, captureSaveLogs } from './saveLogger.js';
 
 export class FeishuSyncSettingTab extends PluginSettingTab {
   plugin: FeishuSyncPlugin;
@@ -152,6 +153,33 @@ export class FeishuSyncSettingTab extends PluginSettingTab {
       cls: 'fstb-info-box',
       text: '旧版 Lark Doc 独立视图和写入通道不会启用；升级兼容数据由插件自动处理。',
     });
+
+    const logSection = el.createDiv({ cls: 'fstb-advanced-actions' });
+    logSection.createEl('h4', { text: '系统操作与保存日志速览 (save.log / audit.log)' });
+    const logContainer = logSection.createEl('pre', { cls: 'fstb-log-preview-box' });
+    logContainer.style.maxHeight = '140px';
+    logContainer.style.overflow = 'auto';
+    logContainer.style.backgroundColor = 'var(--background-secondary)';
+    logContainer.style.padding = '8px';
+    logContainer.style.fontSize = '11px';
+    logContainer.setText('点击下方按钮加载最近日志...');
+
+    const btnRow = logSection.createDiv();
+    btnRow.style.display = 'flex';
+    btnRow.style.gap = '8px';
+    btnRow.style.marginTop = '6px';
+
+    const loadSaveBtn = btnRow.createEl('button', { text: '查看保存日志' });
+    loadSaveBtn.onclick = async () => {
+      const logs = await captureSaveLogs(this.app.vault.adapter, 20);
+      logContainer.setText(logs);
+    };
+
+    const loadAuditBtn = btnRow.createEl('button', { text: '查看审计日志' });
+    loadAuditBtn.onclick = async () => {
+      const logs = await captureAuditLogs(this.app.vault.adapter, 20);
+      logContainer.setText(logs);
+    };
   }
 
   private renderSync(el: HTMLElement): void {
@@ -188,6 +216,43 @@ export class FeishuSyncSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.automaticRecognition)
           .onChange(async (value) => {
             this.plugin.settings.automaticRecognition = value;
+            await this.save();
+          }),
+      );
+
+    new Setting(el)
+      .setName('容器重编码默认联动文档')
+      .setDesc('右键「重新编码此容器」时，默认同时重排内部 Markdown 文档编码与 YAML')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.containerReencodeIncludeDocs ?? true)
+          .onChange(async (value) => {
+            this.plugin.settings.containerReencodeIncludeDocs = value;
+            await this.save();
+          }),
+      );
+
+    new Setting(el)
+      .setName('待精炼废话池目录')
+      .setDesc('右键移入或自动筛选低信息量文档的归档目录（相对 Vault 根目录）')
+      .addText((text) =>
+        text
+          .setPlaceholder('0️⃣输入/🗑️待精炼废话池')
+          .setValue(this.plugin.settings.refinePoolDir || '0️⃣输入/🗑️待精炼废话池')
+          .onChange(async (value) => {
+            this.plugin.settings.refinePoolDir = value.trim() || '0️⃣输入/🗑️待精炼废话池';
+            await this.save();
+          }),
+      );
+
+    new Setting(el)
+      .setName('禅模式简易打字机音效')
+      .setDesc('开启禅模式时自动启用机械打字机按键音效（仅音效，不开启 3D 可视化舞台）')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.zenSimpleTypewriterSound ?? true)
+          .onChange(async (value) => {
+            this.plugin.settings.zenSimpleTypewriterSound = value;
             await this.save();
           }),
       );

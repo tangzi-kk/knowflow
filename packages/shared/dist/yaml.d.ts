@@ -5,6 +5,11 @@
  * 仍由各自的事务流程负责生成，避免 shared 层引入运行时随机数。
  */
 export declare const YAML_METADATA_DEFAULTS: Readonly<Record<string, unknown>>;
+/**
+ * 归一化知识库历史/复合 YAML 字段（如 `#🌐L_领域`、`飞书记录ID`、`来源`、`#进行中` 等）。
+ * 仅在对应字段或别名存在时转换，不向无关自定义字典注入多余键。
+ */
+export declare function normalizeFrontmatterRecord(raw: Record<string, unknown>): Record<string, unknown>;
 /** 补齐规范字段；数组默认值每次复制，避免调用方互相污染。 */
 export declare function withCompleteFrontmatter(fm: Record<string, unknown>): Record<string, unknown>;
 /**
@@ -35,8 +40,13 @@ export interface FrontmatterInspection {
     error?: string;
 }
 /**
- * 严格检查 frontmatter，区分“没有 frontmatter”和“存在但损坏”。
- * 写事务必须使用本函数，避免把损坏的 YAML 当正文再包一层 frontmatter。
+ * 严格检查 frontmatter，区分“没有 frontmatter”和“存在但损坏”，并兼容：
+ * 1. 标准首行 `--- ... ---`
+ * 2. 文档头部（可选单行 `# 标题` 或 `<title>` 后）的 ````yaml ... ```` 代码块
+ * 3. 文档头部单行标题后的 `--- ... ---`
+ *
+ * 按方案 A（Obsidian 原生标准），若前置存在 `# 标题` 或 `<title>`，提取后将其保留在
+ * `body` 顶部并剥离 ````yaml```` 代码块外壳，后续 `assembleFile` 将在文件第 0 行写入标准 `---`。
  */
 export declare function inspectFrontmatter(content: string): FrontmatterInspection;
 /**

@@ -21,6 +21,7 @@ import {
   convertOBCalloutsToFeishu,
   alignFeishuImageTokens,
   bodyHash,
+  metadataHash,
   type YAMLFrontmatter,
 } from '@sync/shared';
 import { TFile, type App } from 'obsidian';
@@ -100,7 +101,38 @@ export function createPushbackHandler(deps: PushbackDeps) {
       localHash: parsed.hash,
       remoteHash: remote.hash,
     });
-    const execution = planSyncExecution('push', decision);
+    const bodyExecution = planSyncExecution('push', decision);
+    const localMetaHash = metadataHash(parsed.frontmatter);
+    const remoteMetaHash = metadataHash(remote.meta);
+    const baseMetaHash = typeof parsed.frontmatter.sync_meta_hash === 'string'
+      ? parsed.frontmatter.sync_meta_hash.trim()
+      : '';
+    const localMetaChanged = baseMetaHash
+      ? localMetaHash !== baseMetaHash
+      : localMetaHash !== remoteMetaHash;
+    const remoteMetaChanged = baseMetaHash
+      ? remoteMetaHash !== baseMetaHash
+      : false;
+    if (baseMetaHash && localMetaChanged && remoteMetaChanged && localMetaHash !== remoteMetaHash) {
+      throw new HttpError(
+        'SYNC_CONFLICT',
+        '本地和飞书的 YAML 元数据都已修改，已暂停覆盖；请先人工合并后重试。',
+        409,
+      );
+    }
+    let execution = bodyExecution;
+    if (bodyExecution === 'skip' && localMetaChanged && !remoteMetaChanged) {
+      // 正文未变但编码/标签/索引变了：仍必须回写元数据卡片。
+      execution = 'write';
+    } else if (bodyExecution === 'advance' && localMetaChanged && !remoteMetaChanged) {
+      execution = 'write';
+    } else if (bodyExecution === 'skip' && remoteMetaChanged && !localMetaChanged) {
+      throw new HttpError(
+        'REMOTE_METADATA_PENDING',
+        '飞书 YAML 元数据已变化，请先拉取或人工确认后再回写。',
+        409,
+      );
+    }
     if (execution === 'skip') {
       return {
         ok: true,
@@ -110,7 +142,7 @@ export function createPushbackHandler(deps: PushbackDeps) {
       };
     }
     if (execution === 'advance') {
-      await advanceLocalBaseline(deps, file, content, parsed, title);
+      await advanceLocalBaseline(deps, file, content, parsed, title, remoteMetaHash);
       return {
         ok: true,
         action: 'skipped',
@@ -143,6 +175,7 @@ export function createPushbackHandler(deps: PushbackDeps) {
     // 飞书回写后可能为图片重新分配 file_token；读回 XML 只用于同步本地图片引用，
     // 不用远端正文覆盖本地正文，避免丢失本地 alt 文本和 Markdown 排版。
     let syncedBody: string;
+    let syncedMetaHash = localMetaHash;
     try {
       const writtenRemote = fetchRemoteDocument({
         nodeToken: feishuId || docToken,
@@ -150,6 +183,7 @@ export function createPushbackHandler(deps: PushbackDeps) {
         spaceId: deps.settings.spaceId,
       });
       syncedBody = alignFeishuImageTokens(parsed.body, writtenRemote.body);
+      syncedMetaHash = metadataHash(writtenRemote.meta);
     } catch (error) {
       throw new HttpError(
         'REMOTE_WRITE_REPAIR_REQUIRED',
@@ -164,6 +198,7 @@ export function createPushbackHandler(deps: PushbackDeps) {
       ...parsed.frontmatter,
       sync_hash: bodyHash(syncedBody),
       sync_time: syncTime,
+      sync_meta_hash: syncedMetaHash,
     };
     const newContent = assembleMd(updatedFm as never, syncedBody);
     try {
@@ -193,6 +228,7 @@ async function advanceLocalBaseline(
   existingContent: string,
   parsed: ReturnType<typeof parseFile>,
   title: string,
+  remoteMetaHash: string,
 ): Promise<void> {
   await createRecoverySnapshot(deps.app.vault.adapter, {
     originalPath: file.path,
@@ -203,6 +239,7 @@ async function advanceLocalBaseline(
     ...parsed.frontmatter,
     sync_hash: parsed.hash,
     sync_time: new Date().toISOString(),
+    sync_meta_hash: remoteMetaHash,
   } as YAMLFrontmatter, parsed.body);
   await deps.app.vault.modify(file, updated);
   deps.notice(`✅ 已确认双端内容一致：${title}`);

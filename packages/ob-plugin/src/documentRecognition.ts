@@ -58,10 +58,11 @@ const RULES: Rule[] = [
 ];
 
 export function recognizeDocument(input: DocumentRecognitionInput): DocumentRecognitionResult {
-  const explicitTag = typeof input.frontmatter.标签 === 'string'
+  const rawTag = typeof input.frontmatter.标签 === 'string'
     ? input.frontmatter.标签.trim()
     : '';
-  if (isTag(explicitTag)) {
+  const explicitTag = extractTag(rawTag);
+  if (explicitTag) {
     return {
       tag: explicitTag,
       confidence: 'high',
@@ -128,6 +129,12 @@ export function recognizeDocument(input: DocumentRecognitionInput): DocumentReco
 
 function isTag(value: string): value is Tag {
   return value === 'S' || value === 'X' || value === 'L' || value === 'Z' || value === 'Q' || value === 'J' || value === 'D';
+}
+
+function extractTag(value: string): Tag | null {
+  if (isTag(value)) return value;
+  const matched = value.match(/(?:^|[#\s]|[^A-Za-z0-9_])([SXLZQJD])(?=$|[_·\s\u4e00-\u9fff])/u);
+  return matched && isTag(matched[1]) ? matched[1] : null;
 }
 
 function normalize(value: string): string {

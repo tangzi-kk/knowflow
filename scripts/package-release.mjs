@@ -20,7 +20,7 @@ const artifacts = path.join(root, 'artifacts');
 const browserDirectoryName = `KnowFlow-Browser-${version}`;
 const browserDirectory = path.join(artifacts, browserDirectoryName);
 const browserZip = path.join(artifacts, `${browserDirectoryName}.zip`);
-const obsidianZip = path.join(artifacts, `fs-TB-Obsidian-${version}.zip`);
+const obsidianZip = path.join(artifacts, `KnowFlow-Obsidian-${version}.zip`);
 const tempRoot = await mkdtemp(path.join(tmpdir(), `knowflow-${version}-package-`));
 
 try {
@@ -32,7 +32,7 @@ try {
   await cp(path.join(root, 'extension/dist'), browserDirectory, { recursive: true });
   await assertNoPrivateState(browserDirectory);
 
-  const obsidianDirectory = path.join(tempRoot, 'fs-TB');
+  const obsidianDirectory = path.join(tempRoot, 'knowflow');
   await mkdir(obsidianDirectory);
   for (const file of ['main.js', 'manifest.json', 'styles.css']) {
     await cp(
@@ -42,7 +42,7 @@ try {
   }
   await assertNoPrivateState(obsidianDirectory);
 
-  await execFileAsync('zip', ['-X', '-q', '-r', obsidianZip, 'fs-TB'], { cwd: tempRoot });
+  await execFileAsync('zip', ['-X', '-q', '-r', obsidianZip, 'knowflow'], { cwd: tempRoot });
   await execFileAsync('zip', ['-X', '-q', '-r', browserZip, browserDirectoryName], { cwd: artifacts });
 
   const packageSums = [

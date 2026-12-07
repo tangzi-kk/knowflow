@@ -8,6 +8,7 @@ import type { FeishuSyncPlugin } from './main.js';
 import { createFetchHandler } from './handlers/fetchHandler.js';
 import { resolveNodeTokenFromUrl } from './lark/cli.js';
 import { normalizeVaultDir } from './vaultPath.js';
+import { isProtectedDocumentPath } from './vaultStructure.js';
 
 type TriggerSource = 'protocol' | 'command' | 'clipper';
 
@@ -103,7 +104,16 @@ async function triggerFetch(plugin: FeishuSyncPlugin, input: TriggerInput): Prom
         `${result.action === 'created' ? '已创建' : '已更新'}：${result.path}；整理提案待确认`,
       );
     } catch (err) {
-      new Notice(`同步失败：${err instanceof Error ? err.message : String(err)}`);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (/Document page has been deleted/i.test(errMsg) || /3380003/.test(errMsg)) {
+        new Notice(`⚠️ 飞书云端文档已删除（Token: ${req.node_token.slice(0, 8)}...），已保留本地副本`);
+        return;
+      }
+      if (/not found/i.test(errMsg) || /131005/.test(errMsg)) {
+        new Notice(`⚠️ 飞书云端未找到该文档（Token: ${req.node_token.slice(0, 8)}...）`);
+        return;
+      }
+      new Notice(`同步失败：${errMsg}`);
     }
   };
 
@@ -156,12 +166,21 @@ function parseUserInput(value: string): Omit<TriggerInput, 'source'> {
 }
 
 async function handleClipperPlaceholder(plugin: FeishuSyncPlugin, file: TFile): Promise<void> {
+  // 1. 保护区目录（如导引、附件、AGENTS 等）绝不当作剪藏占位符
+  if (isProtectedDocumentPath(file.path)) return;
+
+  // 2. 占位文件体积必定极小；若已超过 2000 字节，属于已有实质文档，严禁误触发嗅探
+  if (file.stat.size > 2000) return;
+
   let content = '';
   try {
     content = await plugin.app.vault.read(file);
   } catch {
     return;
   }
+
+  // 3. 再次根据文本长度过滤
+  if (content.length > 2000) return;
 
   const url = extractClipperUrl(content);
   if (!url) return;
@@ -179,16 +198,26 @@ async function handleClipperPlaceholder(plugin: FeishuSyncPlugin, file: TFile): 
   });
 }
 
-function extractClipperUrl(content: string): string | null {
-  const patterns = [
-    /feishu_sync_url:\s*["']?([^\n"']+)/,
-    /source:\s*["']?(https?:\/\/[^\n"']*(?:feishu\.cn|larksuite\.com)\/(?:wiki|docx|doc)\/[A-Za-z0-9]+)/,
-    /(https?:\/\/[^\s)"']*(?:feishu\.cn|larksuite\.com)\/(?:wiki|docx|doc)\/[A-Za-z0-9]+)/,
-  ];
-  for (const pattern of patterns) {
-    const match = content.match(pattern);
-    if (match?.[1]) return match[1].trim();
+export function extractClipperUrl(content: string): string | null {
+  const trimmed = content.trim();
+
+  // 1. 明确的 YAML 属性标识：feishu_sync_url
+  const syncUrlMatch = trimmed.match(/feishu_sync_url:\s*["']?([^\n"']+)/);
+  if (syncUrlMatch?.[1]) return syncUrlMatch[1].trim();
+
+  // 2. 明确的 YAML 来源标识：source: https://...
+  const sourceMatch = trimmed.match(/^source:\s*["']?(https?:\/\/[^\n"']*(?:feishu\.cn|larksuite\.com)\/(?:wiki|docx|doc)\/[A-Za-z0-9]+)/m);
+  if (sourceMatch?.[1]) return sourceMatch[1].trim();
+
+  // 3. 仅当文档极为简短（< 300 字符，通常是剪藏模板刚刚生成的空白骨架）且首行或全文仅有一条飞书链接时，才作为纯链接兜底
+  if (trimmed.length < 300) {
+    const lines = trimmed.split('\n').map((l) => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      const pureUrlMatch = line.match(/^https?:\/\/[^\s)"']*(?:feishu\.cn|larksuite\.com)\/(?:wiki|docx|doc)\/([A-Za-z0-9]+)$/);
+      if (pureUrlMatch?.[0]) return pureUrlMatch[0].trim();
+    }
   }
+
   return null;
 }
 

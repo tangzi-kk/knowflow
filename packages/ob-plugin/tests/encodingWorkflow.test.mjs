@@ -271,7 +271,7 @@ test('a human tag change proposes the matching encoding segment and keeps docume
   assert.equal(plan.items[0].code, '26_0726_X_01_a1');
   assert.equal(plan.items[0].shortCode, 'X01.a1');
   assert.equal(plan.items[0].documentId, '550e8400-e29b-41d4-a716-446655440000');
-  assert.equal(plan.items[0].newPath, '0️⃣输入/X01.a1 测试.md');
+  assert.equal(plan.items[0].newPath, '0️⃣输入/X01.a1 · 测试.md');
   assert.match(plan.warnings.join('\n'), /编码标签段将由 S 更新为 X/);
 });
 
@@ -298,7 +298,7 @@ test('short filenames stay human-readable while the protocol keeps full encoding
 
   assert.equal(plan.items[0].code, '26_0726_X_01_a1');
   assert.equal(plan.items[0].shortCode, 'X01.a1');
-  assert.equal(plan.items[0].newPath, '0️⃣输入/X01.a1 测试.md');
+  assert.equal(plan.items[0].newPath, '0️⃣输入/X01.a1 · 测试.md');
   assert.doesNotMatch(plan.items[0].newPath, /S01\.a1 S01\.a1/);
 });
 
@@ -313,7 +313,7 @@ test('manual correction accepts short code and expands it using the document dat
 
   assert.equal(plan.items[0].code, '26_0726_J_02_a1');
   assert.equal(plan.items[0].shortCode, 'J02.a1');
-  assert.equal(plan.items[0].newPath, '0️⃣输入/J02.a1 测试.md');
+  assert.equal(plan.items[0].newPath, '0️⃣输入/J02.a1 · 测试.md');
 });
 
 test('explicit tag override updates the full code short code filename and YAML tag', async () => {
@@ -345,12 +345,12 @@ test('explicit tag override updates the full code short code filename and YAML t
   assert.equal(plan.blockedReasons.length, 0);
   assert.equal(plan.items[0].code, '26_0726_Z_21_a1');
   assert.equal(plan.items[0].shortCode, 'Z21.a1');
-  assert.equal(plan.items[0].newPath, '0️⃣输入/Z21.a1 剪藏内容.md');
+  assert.equal(plan.items[0].newPath, '0️⃣输入/Z21.a1 · 剪藏内容.md');
   assert.match(plan.items[0].newContent, /标签: Z/);
 
   const result = await commitKnowledgePlan(fixture.app, plan);
   assert.equal(result.status, 'committed');
-  assert.equal(file.path, '0️⃣输入/Z21.a1 剪藏内容.md');
+  assert.equal(file.path, '0️⃣输入/Z21.a1 · 剪藏内容.md');
   assert.match(file.content, /编码: 26_0726_Z_21_a1/);
 });
 
@@ -400,7 +400,7 @@ test('tag override reallocates a free sequence when the target tag code is occup
   assert.equal(plan.items.length, 1);
   assert.equal(plan.items[0].code, '26_0726_Z_02_a1');
   assert.equal(plan.items[0].shortCode, 'Z02.a1');
-  assert.equal(plan.items[0].newPath, '0️⃣输入/Z02.a1 待归类内容.md');
+  assert.equal(plan.items[0].newPath, '0️⃣输入/Z02.a1 · 待归类内容.md');
   assert.match(plan.warnings.join('\n'), /原序号已占用，已自动分配新序号/);
 });
 
@@ -450,6 +450,70 @@ test('tag override rejects labels outside the contract enum', async () => {
 
   assert.equal(plan.items.length, 0);
   assert.match(plan.blockedReasons.join('\n'), /目标标签不在协议枚举中/);
+});
+
+test('auto mode inherits parent folder topic and hierarchy level', async () => {
+  const parentFolder = {
+    path: '1️⃣📚知识池/S08 · AI 编程',
+    name: 'S08 · AI 编程',
+    children: [],
+  };
+  const note1 = note(
+    '1️⃣📚知识池/S08 · AI 编程/第一篇.md',
+    `---\n协议版本: 1\n文档ID: 11111111-1111-4111-8111-111111111111\n标签: S\n日期: 2026-10-28\n状态: 收集\n---\n正文1`,
+    parentFolder,
+  );
+  const note2 = note(
+    '1️⃣📚知识池/S08 · AI 编程/第二篇.md',
+    `---\n协议版本: 1\n文档ID: 22222222-2222-4222-8222-222222222222\n标签: S\n日期: 2026-10-28\n状态: 收集\n---\n正文2`,
+    parentFolder,
+  );
+  parentFolder.children.push(note1, note2);
+
+  const subFolder = {
+    path: '1️⃣📚知识池/S08 · AI 编程/S08.a3 · 重命名插件',
+    name: 'S08.a3 · 重命名插件',
+    children: [],
+    parent: parentFolder,
+  };
+  const note3 = note(
+    '1️⃣📚知识池/S08 · AI 编程/S08.a3 · 重命名插件/子篇.md',
+    `---\n协议版本: 1\n文档ID: 33333333-3333-4333-8333-333333333333\n标签: S\n日期: 2026-10-28\n状态: 收集\n---\n正文3`,
+    subFolder,
+  );
+  subFolder.children.push(note3);
+  parentFolder.children.push(subFolder);
+
+  const fixture = createApp();
+  fixture.entries.set(parentFolder.path, parentFolder);
+  fixture.entries.set(subFolder.path, subFolder);
+  fixture.entries.set(note1.path, note1);
+  fixture.entries.set(note2.path, note2);
+  fixture.entries.set(note3.path, note3);
+
+  const plan = await previewKnowledgeTargets(fixture.app, [parentFolder.path], {
+    kind: 'directory',
+    depth: 'recursive',
+    mode: 'auto',
+  });
+
+  assert.equal(plan.blockedReasons.length, 0);
+  assert.equal(plan.items.length, 3);
+  const item1 = plan.items.find((item) => item.originalPath === note1.path);
+  const item2 = plan.items.find((item) => item.originalPath === note2.path);
+  const item3 = plan.items.find((item) => item.originalPath === note3.path);
+
+  assert.equal(item1?.code, '26_1028_S_08_a1');
+  assert.equal(item1?.shortCode, 'S08.a1');
+  assert.equal(item1?.newPath, '1️⃣📚知识池/S08 · AI 编程/S08.a1 · 第一篇.md');
+
+  assert.equal(item2?.code, '26_1028_S_08_a2');
+  assert.equal(item2?.shortCode, 'S08.a2');
+  assert.equal(item2?.newPath, '1️⃣📚知识池/S08 · AI 编程/S08.a2 · 第二篇.md');
+
+  assert.equal(item3?.code, '26_1028_S_08_a3b1');
+  assert.equal(item3?.shortCode, 'S08.a3b1');
+  assert.equal(item3?.newPath, '1️⃣📚知识池/S08 · AI 编程/S08.a3 · 重命名插件/S08.a3b1 · 子篇.md');
 });
 
 test('short rename does not duplicate a short code already present in the title', async () => {
@@ -580,8 +644,8 @@ test('two-path encoding swap commits and explicitly rolls back through temporary
   const result = await workflow.commitPlan(plan.operationId);
   assert.equal(result.status, 'committed');
   const targetPaths = [
-    '0️⃣输入/X01.a1 同名.md',
-    '0️⃣输入/S01.a1 同名.md',
+    '0️⃣输入/X01.a1 · 同名.md',
+    '0️⃣输入/S01.a1 · 同名.md',
   ];
   assert.deepEqual(
     new Set(fixture.notes.map((file) => file.path)),
@@ -735,9 +799,9 @@ test('auto mode commits safe documents while isolating a conflicting target path
   fixture.entries.set(changed.path, changed);
 
   const occupant = {
-    path: '0️⃣输入/X01.a1 变更标签.md',
-    name: 'X01.a1 变更标签.md',
-    basename: 'X01.a1 变更标签',
+    path: '0️⃣输入/X01.a1 · 变更标签.md',
+    name: 'X01.a1 · 变更标签.md',
+    basename: 'X01.a1 · 变更标签',
     extension: 'png',
     parent: fixture.directory,
   };
@@ -757,7 +821,7 @@ test('auto mode commits safe documents while isolating a conflicting target path
   const result = await commitKnowledgePlan(fixture.app, plan);
   assert.equal(result.status, 'committed');
   assert.equal(changed.path, '0️⃣输入/26_0726_S_01_a1 变更标签.md');
-  assert.equal(occupant.path, '0️⃣输入/X01.a1 变更标签.md');
+  assert.equal(occupant.path, '0️⃣输入/X01.a1 · 变更标签.md');
   assert.match(fixture.notes[1].path, /^0️⃣输入\/S02\.a1 /);
 });
 
@@ -789,8 +853,8 @@ test('auto mode blocks a target occupied by a non-moving document in the same sc
   const fixture = createApp([firstContent, secondContent]);
   fixture.notes.forEach((file, index) => {
     const next = index === 0
-      ? '0️⃣输入/S01.a1 目标文档.md'
-      : '0️⃣输入/X01.a1 目标文档.md';
+      ? '0️⃣输入/S01.a1 · 目标文档.md'
+      : '0️⃣输入/X01.a1 · 目标文档.md';
     fixture.entries.delete(file.path);
     file.path = next;
     file.name = next.split('/').pop();
@@ -906,4 +970,33 @@ test('successful rollback emits a compensating sync event', async () => {
   assert.equal(deliveries.length, 2);
   assert.match(deliveries[1][0].operationId, /^rollback:/);
   assert.equal(deliveries[1][0].path, plan.items[0].originalPath);
+});
+
+test('auto mode isolates items with duplicate or occupied codes outside plan instead of throwing KNOWLEDGE_PLAN_STALE', async () => {
+  const sharedCode = '26_0726_X_01_a1';
+  // noteA 在输入区，带 sharedCode
+  const fixture = createApp([`---\n编码: ${sharedCode}\n短编码: X01\n标签: X\n日期: 2026-07-26\n状态: 收集\n---\n文件A`]);
+  // noteB 在未选中的子目录或带有阻断状态的目录中，同样占用 sharedCode
+  const otherFolder = { path: '0️⃣输入/冲突区', name: '冲突区', children: [] };
+  const conflictingNote = note(
+    '0️⃣输入/冲突区/文件B.md',
+    `---\n编码: ${sharedCode}\n短编码: X01\n标签: X\n日期: 2026-07-26\n状态: 损坏状态\n---\n文件B`,
+    otherFolder,
+  );
+  otherFolder.children.push(conflictingNote);
+  fixture.directory.children.push(otherFolder);
+  fixture.entries.set(otherFolder.path, otherFolder);
+  fixture.entries.set(conflictingNote.path, conflictingNote);
+
+  const coordinator = { run: async (_key, _requestId, task) => task() };
+  const workflow = createKnowledgeWorkflow(fixture.app, coordinator);
+  const plan = await workflow.previewTargets([''], {
+    kind: 'directory',
+    depth: 'recursive',
+    mode: 'auto',
+  });
+
+  // noteA 与 blocked 的 conflictingNote 编码重复，应被安全隔离，不产生未捕获的 KNOWLEDGE_PLAN_STALE 崩溃
+  assert.equal(plan.items.length, 0);
+  assert.match(plan.blockedReasons.join('\n'), /编码已被占用|状态不在封闭枚举中/);
 });

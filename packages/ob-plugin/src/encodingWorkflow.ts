@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { App } from 'obsidian';
-import { assembleFile, inspectFrontmatter } from '@sync/shared';
+import { assembleFile, convertRawCalloutsInMarkdown, inspectFrontmatter } from '@sync/shared';
 import { createRecoverySnapshot, rotateRecoverySnapshots } from './recovery.js';
 import type { SyncCoordinator } from './syncCoordinator.js';
 import {
@@ -17,11 +17,28 @@ import {
   FILE_PREFIX_RE,
   FULL_ENCODING_RE,
   LEGACY_FILE_PREFIX_RE,
+  normalizeDomainThemeTitle,
   PROTOCOL_VERSION,
   SHORT_ENCODING_RE,
   SHORT_FILE_PREFIX_RE,
+  stripEncodingPrefixes,
 } from './knowledgeContract.js';
-import { isProtectedDocumentPath } from './vaultStructure.js';
+import {
+  containerDefaultTag,
+  hasExemptionFlag,
+  isConflictCopy,
+  isProtectedDocumentPath,
+  isUntitledDraft,
+  UNTITLED_DRAFT_RE,
+} from './vaultStructure.js';
+import { loadMapping, type MappingCache } from './metadataMapping.js';
+import { buildAutomaticMetadata } from './metadataRecognition.js';
+import {
+  findTombstoneByDocumentId,
+  loadTombstoneCodes,
+  recordTombstone,
+} from './tombstoneRegistry.js';
+import { findDuplicateCanonicalDocument } from './deduplication.js';
 
 const ARRAY_FIELDS = [
   '日期索引',
@@ -32,7 +49,7 @@ const ARRAY_FIELDS = [
   '关联文档',
   '关联人物',
 ] as const;
-const PROTECTED_PATH_RE = /^(?:(?:.*\/)?AGENTS(?:\.md)?$|🪧导引(?:\/|$)|3️⃣附件文件(?:\/|$)|\.[^/]+(?:\/|$))/;
+const PROTECTED_PATH_RE = /^(?:(?:.*\/)?AGENTS(?:\.md)?$|(?:🧭导引|🪧导引)(?:\/|$)|3️⃣附件文件(?:\/|$)|\.[^/]+(?:\/|$))/;
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -41,7 +58,7 @@ interface VaultFileLike {
   name: string;
   basename: string;
   extension: string;
-  parent?: { path: string } | null;
+  parent?: { path: string; name?: string } | null;
 }
 
 interface VaultFolderLike {
@@ -56,6 +73,7 @@ export interface KnowledgeChangeScope {
   manualCode?: string;
   /** 显式把范围内文档统一改为某个协议标签；只能使用合约封闭枚举。 */
   tagOverride?: string;
+  crossAreaPaths?: string[];
 }
 
 export interface KnowledgePlanItem {
@@ -201,6 +219,7 @@ export async function previewKnowledgeTargets(
   const files = expansion.files;
   const targetFilePaths = new Set(files.map((file) => file.path));
   const occupied = await collectOccupiedEncodings(app);
+  const mapping = await loadMapping(app);
   const reservedCodes = new Set<string>();
   const reservedPaths = new Set<string>();
   const items: KnowledgePlanItem[] = [];
@@ -219,6 +238,7 @@ export async function previewKnowledgeTargets(
       occupied,
       reservedCodes,
       targetFilePaths,
+      mapping,
     );
     if ('blocked' in itemResult) {
       blockedReasons.push(...itemResult.blocked.map((reason) => `${file.path}：${reason}`));
@@ -235,14 +255,16 @@ export async function previewKnowledgeTargets(
     candidates.push(item);
   }
 
-  // 先完整生成候选，再判断路径冲突。这样可以区分“目标文件会在同一
+  // 先完整生成候选，再判断路径与编码冲突。这样可以区分“目标文件会在同一
   // 批次中移动”的安全换名，和“目标文件虽然在扫描范围内但本次不会移动”
-  // 的真实占用；后者必须阻断，不能等到最终 rename 才报错。
+  // 的真实占用；后者必须阻断，不能等到最终 rename / commit 才报错。
   const movingOriginalPaths = new Set(
     candidates
       .filter((item) => item.newPath !== item.originalPath)
       .map((item) => item.originalPath),
   );
+  const candidateOriginalPaths = new Set(candidates.map((item) => item.originalPath));
+  const reservedItemCodes = new Set<string>();
   for (const item of candidates) {
     const existing = app.vault.getAbstractFileByPath(item.newPath);
     const occupiedByMovingPlanItem = existing
@@ -257,6 +279,22 @@ export async function previewKnowledgeTargets(
       blockedReasons.push(`${item.originalPath}：目标路径已被占用，自动编码跳过`);
       // 自动模式继续提交同一批次的安全项；手动模式保留冲突项并整体停在预览中。
       if (scope.mode === 'auto') continue;
+    }
+    if (item.code) {
+      const owners = occupied.get(item.code) ?? [];
+      const outside = owners.filter(
+        (path) => path !== item.originalPath && !candidateOriginalPaths.has(path),
+      );
+      if (outside.length > 0 || reservedItemCodes.has(item.code)) {
+        conflicts.push(`${item.originalPath} 编码冲突（${item.code}）`);
+        blockedReasons.push(
+          `${item.originalPath}：编码已被占用：${item.code}${
+            outside.length ? ` → ${outside.join(', ')}` : '（批次内重复）'
+          }`,
+        );
+        if (scope.mode === 'auto') continue;
+      }
+      reservedItemCodes.add(item.code);
     }
     reservedPaths.add(item.newPath);
     items.push(item);
@@ -512,6 +550,7 @@ async function buildPlanItem(
   occupied: Map<string, string[]>,
   reservedCodes: Set<string>,
   targetFilePaths: ReadonlySet<string>,
+  mapping: MappingCache | null,
 ): Promise<
   | { item: KnowledgePlanItem | null; warnings: string[] }
   | { blocked: string[]; warnings: string[] }
@@ -523,6 +562,47 @@ async function buildPlanItem(
   }
 
   const before = inspected.frontmatter ?? {};
+  const mode = scope.mode ?? 'organize';
+  if (hasExemptionFlag(before)) {
+    return { item: null, warnings: ['文档声明豁免标记，跳过自动编码'] };
+  }
+  if (isConflictCopy(file.path)) {
+    return { blocked: ['多端同步冲突副本，熔断跳过自动编码'], warnings: [] };
+  }
+  if (mode === 'auto' && isUntitledDraft(file.basename, inspected.body)) {
+    return { item: null, warnings: ['未命名草稿处于静默期，挂起不分配流水号'] };
+  }
+  if (mode === 'auto') {
+    const duplicate = await findDuplicateCanonicalDocument(app as never, file.path, content);
+    if (duplicate) {
+      if (duplicate.canonicalPath !== file.path) {
+        const canonicalFile = app.vault.getAbstractFileByPath(duplicate.canonicalPath);
+        if (canonicalFile && isMarkdownFile(canonicalFile)) {
+          try {
+            const canonicalContent = await app.vault.read(canonicalFile as never);
+            const canonicalInspected = inspectFrontmatter(canonicalContent);
+            if (canonicalInspected.status === 'valid' && canonicalInspected.frontmatter) {
+              if (inspected.body && inspected.body.trim() !== canonicalInspected.body.trim()) {
+                const updatedCanonical = assembleFile(
+                  canonicalInspected.frontmatter,
+                  inspected.body,
+                  { hasBom: canonicalInspected.hasBom, lineEnding: canonicalInspected.lineEnding },
+                );
+                await app.vault.modify(canonicalFile as never, updatedCanonical);
+              }
+            }
+          } catch (err) {
+            console.warn('[KnowFlow] merge canonical document failed:', err);
+          }
+        }
+      }
+      return {
+        item: null,
+        warnings: [`检测到已有编号正本（${duplicate.canonicalPath}），去重合并跳过新发生殖编码`],
+      };
+    }
+  }
+
   const next = cloneRecord(before);
   const warnings: string[] = [];
   const blocked: string[] = [];
@@ -530,14 +610,62 @@ async function buildPlanItem(
   const filenameShortCode = file.basename.match(SHORT_FILE_PREFIX_RE)?.[1] ?? '';
   const legacyFilenameCode = file.basename.match(LEGACY_FILE_PREFIX_RE)?.[1] ?? '';
   const yamlCode = stringValue(before.编码);
+  const yamlShortCode = stringValue(before.短编码);
+  const docId = stringValue(before.文档ID);
   const datePrefix = datePrefixFromDate(stringValue(before.日期));
   const filenameCode = filenameFullCode || (filenameShortCode
     ? expandShortEncoding(filenameShortCode, datePrefix)
     : '');
-  const currentCode = FULL_ENCODING_RE.test(yamlCode)
+  let currentCode = FULL_ENCODING_RE.test(yamlCode)
     ? yamlCode
     : FULL_ENCODING_RE.test(filenameCode) ? filenameCode : '';
-  const mode = scope.mode ?? 'organize';
+
+  // 误删短编码防御：从 YAML 短编码或历史文档ID找回补齐长编码
+  if (!currentCode && SHORT_ENCODING_RE.test(yamlShortCode)) {
+    currentCode = expandShortEncoding(yamlShortCode, datePrefix);
+    warnings.push(`从 YAML 短编码自动恢复长编码：${currentCode}`);
+  }
+  if (!currentCode && docId && UUID_RE.test(docId)) {
+    const tombstone = await findTombstoneByDocumentId(app.vault?.adapter, docId);
+    if (tombstone?.code) {
+      currentCode = tombstone.code;
+      warnings.push(`根据文档ID（${docId}）从历史记录恢复长编码：${currentCode}`);
+    }
+  }
+
+  // 跨区跃迁：被废弃的旧长编码永久锁定为墓碑，废号绝不回收
+  const isCrossArea = scope.crossAreaPaths?.includes(file.path) ?? false;
+  if (isCrossArea && currentCode) {
+    if (app.vault?.adapter) {
+      await recordTombstone(app.vault.adapter, {
+        code: currentCode,
+        shortCode: deriveShortEncoding(currentCode),
+        documentId: docId || undefined,
+        originalPath: file.path,
+        deletedAt: new Date().toISOString(),
+      });
+    }
+    warnings.push(`跨区跃迁：原编码 ${currentCode} 锁定为墓碑，重新审计取号`);
+    currentCode = '';
+  }
+
+  if (mode === 'auto') {
+    const automaticMetadata = buildAutomaticMetadata({
+      path: file.path,
+      title: file.basename
+        .replace(FILE_PREFIX_RE, '')
+        .replace(LEGACY_FILE_PREFIX_RE, '')
+        .replace(SHORT_FILE_PREFIX_RE, '')
+        .replace(/\.md$/i, '')
+        .trim(),
+      body: inspected.body,
+      frontmatter: before,
+      mapping,
+    });
+    for (const [field, value] of Object.entries(automaticMetadata)) {
+      if (isBlankMetadata(before[field]) && !isBlankMetadata(value)) next[field] = value;
+    }
+  }
   const recognition = mode === 'auto'
     ? recognizeDocument({
       path: file.path,
@@ -575,7 +703,7 @@ async function buildPlanItem(
         if (!occupied.has(candidate) && !reservedCodes.has(candidate)) {
           code = candidate;
         } else {
-          code = allocateEncoding(before, overrideTag, occupied, reservedCodes);
+          code = allocateEncoding(before, overrideTag, occupied, reservedCodes, file);
           warnings.push(`标签已由 ${currentTag} 更新为 ${overrideTag}；原序号已占用，已自动分配新序号`);
         }
         if (!warnings.some((warning) => warning.includes(`标签已由 ${currentTag} 更新为 ${overrideTag}`))) {
@@ -583,7 +711,7 @@ async function buildPlanItem(
         }
       }
     } else {
-      code = allocateEncoding(before, overrideTag, occupied, reservedCodes);
+      code = allocateEncoding(before, overrideTag, occupied, reservedCodes, file);
       warnings.push(`为无编码文档设置标签 ${overrideTag} 并分配新编码`);
     }
   } else if (mode === 'clear') {
@@ -613,16 +741,19 @@ async function buildPlanItem(
     }
   } else {
     const tag = stringValue(before.标签);
-    const autoTag = mode === 'auto' ? recognition?.tag ?? 'S' : '';
-    const selectedTag = ALLOWED_TAGS.includes(tag) ? tag : autoTag;
+    const containerTag = containerDefaultTag(file.path);
+    const autoTag = isCrossArea && containerTag
+      ? containerTag
+      : (mode === 'auto' ? containerTag ?? recognition?.tag ?? 'S' : '');
+    const selectedTag = !isCrossArea && ALLOWED_TAGS.includes(tag) ? tag : autoTag;
     if (!ALLOWED_TAGS.includes(selectedTag)) {
       blocked.push('缺少合法标签，不能由目录猜测标签');
     } else {
-      if (mode === 'auto' && tag !== selectedTag) {
+      if ((mode === 'auto' || isCrossArea) && tag !== selectedTag) {
         next.标签 = selectedTag;
-        warnings.push(`自动识别标签为 ${selectedTag}（${recognition?.confidence ?? 'low'}）：${recognition?.reason ?? ''}`);
+        warnings.push(`自动识别标签为 ${selectedTag}（${isCrossArea ? 'cross-area' : recognition?.confidence ?? 'low'}）：${isCrossArea ? '跨区容器对齐' : recognition?.reason ?? ''}`);
       }
-      code = allocateEncoding(before, selectedTag, occupied, reservedCodes);
+      code = allocateEncoding(before, selectedTag, occupied, reservedCodes, file);
     }
   }
 
@@ -657,24 +788,45 @@ async function buildPlanItem(
   normalizeRequiredFields(next, before, blocked, warnings, mode);
   if (blocked.length) return { blocked, warnings };
 
-  const unprefixedName = file.basename
-    .replace(FILE_PREFIX_RE, '')
-    .replace(LEGACY_FILE_PREFIX_RE, '')
-    .replace(SHORT_FILE_PREFIX_RE, '');
+  const unprefixedName = normalizeDomainThemeTitle(stripEncodingPrefixes(file.basename));
   const directory = normalizePath(file.parent?.path ?? '');
   const visibleCode = code ? deriveShortEncoding(code) : '';
   const titleWithoutVisibleCode = visibleCode
     ? stripVisibleCodePrefix(unprefixedName, visibleCode)
     : unprefixedName;
   const newName = visibleCode
-    ? `${visibleCode} ${titleWithoutVisibleCode}.${file.extension}`
+    ? `${visibleCode} · ${titleWithoutVisibleCode}.${file.extension}`
     : `${titleWithoutVisibleCode}.${file.extension}`;
   const newPath = joinPath(directory, newName);
-  const newContent = assembleFile(next, inspected.body, {
+
+  // 双链别名自动注入（防双向链接断链）
+  const originalCleanTitle = stripEncodingPrefixes(file.basename);
+  let aliases: string[] = [];
+  if (Array.isArray(before.aliases)) {
+    aliases = before.aliases.map(String).map((s) => s.trim()).filter(Boolean);
+  } else if (typeof before.aliases === 'string' && before.aliases.trim()) {
+    aliases = [before.aliases.trim()];
+  }
+  if (originalCleanTitle && !UNTITLED_DRAFT_RE.test(originalCleanTitle)) {
+    if (!aliases.includes(originalCleanTitle)) {
+      aliases.push(originalCleanTitle);
+    }
+  }
+  if (aliases.length > 0) {
+    next.aliases = [...new Set(aliases)];
+  }
+
+  // 移动/重整时自动自愈 YAML 输入相对路径
+  next.输入 = newPath.replace(/\.md$/i, '');
+
+  // 重整时顺带把飞书导出的裸 <callout> 转为 OB 原生 callout（仅改正文）。
+  const calloutConversion = convertRawCalloutsInMarkdown(inspected.body);
+  const newContent = assembleFile(next, calloutConversion.content, {
     hasBom: inspected.hasBom,
     lineEnding: inspected.lineEnding,
   });
   const changedFields = diffFields(before, next);
+  if (calloutConversion.converted > 0) changedFields.push('body');
   if (newPath !== file.path) changedFields.push('path');
   if (newContent === content && newPath === file.path) return { item: null, warnings };
 
@@ -727,7 +879,9 @@ function normalizeRequiredFields(
   }
 
   for (const field of ARRAY_FIELDS) {
-    const value = before[field];
+    // 读取 next 而不是 before：自动元数据阶段可能已经补齐关键词/索引，
+    // 不能在规范化时又被原来的空数组覆盖。
+    const value = next[field];
     if (Array.isArray(value)) {
       next[field] = [...new Set(value.map(String).filter(Boolean))];
     } else if (value === undefined || value === null || value === '') {
@@ -745,20 +899,60 @@ function normalizeRequiredFields(
   }
 }
 
+function isBlankMetadata(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return true;
+  return Array.isArray(value) && value.length === 0;
+}
+
 function allocateEncoding(
   frontmatter: Record<string, unknown>,
   tag: string,
   occupied: Map<string, string[]>,
   reservedCodes: Set<string>,
+  file?: VaultFileLike,
 ): string {
   const date = stringValue(frontmatter.日期);
   const stableDate = /^\d{4}-\d{2}-\d{2}$/.test(date)
     ? date
     : new Date().toISOString().slice(0, 10);
   const timestamp = `${stableDate.slice(2, 4)}_${stableDate.slice(5, 7)}${stableDate.slice(8, 10)}`;
+
+  // 1. 尝试从父目录继承分类主题与层级
+  let inheritedTopic: string | undefined;
+  let inheritedLevelPrefix = 'a';
+
+  if (file?.parent) {
+    const parentName = file.parent.name ?? (file.parent.path ? file.parent.path.split('/').pop() : '') ?? '';
+    const parentFolderMatch = parentName.match(
+      /^([SXLZQJD])(\d{2})(?:\.([a-z]\d+(?:[a-z]\d+)*))?(?:\s*·\s*|\s+)/,
+    );
+    if (parentFolderMatch && parentFolderMatch[1] === tag) {
+      inheritedTopic = parentFolderMatch[2];
+      const parentSubLevel = parentFolderMatch[3];
+      if (parentSubLevel) {
+        const lastLetterMatch = parentSubLevel.match(/([a-z])\d+$/);
+        const lastLetter = lastLetterMatch ? lastLetterMatch[1] : 'a';
+        const nextLetter = String.fromCharCode(lastLetter.charCodeAt(0) + 1);
+        inheritedLevelPrefix = `${parentSubLevel}${nextLetter}`;
+      } else {
+        inheritedLevelPrefix = 'a';
+      }
+    }
+  }
+
+  if (inheritedTopic) {
+    for (let subSeq = 1; subSeq <= 99; subSeq += 1) {
+      const code = `${timestamp}_${tag}_${inheritedTopic}_${inheritedLevelPrefix}${subSeq}`;
+      const shortCode = deriveShortEncoding(code);
+      if (!occupied.has(code) && !occupied.has(shortCode) && !reservedCodes.has(code)) return code;
+    }
+  }
+
+  // 2. 无继承主题或继承序列已满，按独立主题序号 01..99 分配首项
   for (let sequence = 1; sequence <= 99; sequence += 1) {
     const code = `${timestamp}_${tag}_${String(sequence).padStart(2, '0')}_a1`;
-    if (!occupied.has(code) && !reservedCodes.has(code)) return code;
+    const shortCode = deriveShortEncoding(code);
+    if (!occupied.has(code) && !occupied.has(shortCode) && !reservedCodes.has(code)) return code;
   }
   throw codedError('KNOWLEDGE_NAMESPACE_FULL', `${timestamp}_${tag} 命名空间已满`);
 }
@@ -786,6 +980,10 @@ async function collectOccupiedEncodings(app: App): Promise<Map<string, string[]>
     }
     if (!code) continue;
     occupied.set(code, [...(occupied.get(code) ?? []), file.path]);
+  }
+  const tombstoneCodes = await loadTombstoneCodes(app.vault?.adapter);
+  for (const tCode of tombstoneCodes) {
+    occupied.set(tCode, [...(occupied.get(tCode) ?? []), 'tombstone:deleted']);
   }
   return occupied;
 }
@@ -1049,8 +1247,9 @@ function joinPath(directory: string, name: string): string {
 }
 
 function stripVisibleCodePrefix(name: string, visibleCode: string): string {
-  const prefix = `${visibleCode} `;
-  return name.startsWith(prefix) ? name.slice(prefix.length) : name;
+  const escaped = visibleCode.replace(/\./g, '\\.');
+  const re = new RegExp(`^${escaped}(?:\\s*[·•_\\-–—]\\s*|\\s+)`);
+  return name.replace(re, '').replace(/^[·•_\\-–—]\s*/, '').trim();
 }
 
 function transactionTemporaryPath(

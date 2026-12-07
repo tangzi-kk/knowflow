@@ -11,7 +11,12 @@
  * 7. 为落地文件创建待确认的知识库整理提案（不静默编码）
  * 8. 返回落地路径 + proposal 引用
  */
-import { PROTOCOL_VERSION, type FetchRequest, type FetchResponse } from '@sync/shared';
+import {
+  PROTOCOL_VERSION,
+  metadataHash,
+  type FetchRequest,
+  type FetchResponse,
+} from '@sync/shared';
 import { App, TFile, TFolder } from 'obsidian';
 import type { RequestContext } from '../server.js';
 import type { FeishuSyncSettings, PluginState } from '../settings.js';
@@ -29,6 +34,8 @@ import { assertReplacementBinding } from '../bindingIndex.js';
 import { fetchRemoteDocument } from '../remoteDocument.js';
 import { decideThreeWaySync, planSyncExecution } from '../syncDecision.js';
 import { createRecoverySnapshot } from '../recovery.js';
+import { loadMapping } from '../metadataMapping.js';
+import { buildAutomaticMetadata } from '../metadataRecognition.js';
 
 export interface FetchDeps {
   app: App;
@@ -70,19 +77,27 @@ export function createFetchHandler(deps: FetchDeps) {
       objToken: req.obj_token,
     });
 
-    // 步骤 2.5：从飞书头部 callout 解析元数据（标签/编码/输入/日期/关键词/评分/索引）
-    // 这些字段会写进 YAML frontmatter；正文 callout 保留不动（步骤 3.5 转 OB callout）
-    const meta = {
-      ...remote.meta,
-      ...(req.meta ?? {}),
-    };
-    if (Object.keys(meta).length > 0) {
-      deps.notice(`📋 提取到 ${Object.keys(meta).length} 个元数据字段`);
-    }
-
     const processedMd = remote.body;
     const objToken = remote.objToken;
     const feishuTitle = remote.title;
+    const mapping = await loadMapping(deps.app);
+    // 直接同步路径不会经过浏览器侧 AI 表单，因此在 OB 端补齐可确定字段。
+    // 只填空值，远端卡片和用户明确提交的值优先。
+    const derivedMeta = buildAutomaticMetadata({
+      path: makePath(targetDir, makeFilename(feishuTitle, req.filename)),
+      title: feishuTitle,
+      body: processedMd,
+      frontmatter: remote.meta,
+      mapping,
+    });
+    const meta = {
+      ...remote.meta,
+      ...derivedMeta,
+      ...nonEmptyMeta(req.meta),
+    };
+    if (Object.keys(meta).length > 0) {
+      deps.notice(`📋 提取/补齐 ${Object.keys(meta).length} 个元数据字段`);
+    }
 
     // 步骤 4：exists 检查
     const existingFile = await findUniqueVaultBinding(deps.app, node_token);
@@ -111,6 +126,10 @@ export function createFetchHandler(deps: FetchDeps) {
           syncTime,
           meta,
         );
+        const existingMetaHash = typeof parsed.frontmatter.sync_meta_hash === 'string'
+          ? parsed.frontmatter.sync_meta_hash
+          : '';
+        merged.sync_meta_hash = existingMetaHash || metadataHash(remote.meta);
         const content = assembleMd(merged, processedMd);
         await createRecoverySnapshot(deps.app.vault.adapter, {
           originalPath: existingFile.path,
@@ -120,7 +139,32 @@ export function createFetchHandler(deps: FetchDeps) {
         await deps.app.vault.modify(existingFile, content);
         deps.notice(`✏ 已更新 ${existingFile.name}`);
       } else {
-        deps.notice(`⏭ 无变化 ${existingFile.name}`);
+        // 正文无变化时仍允许补齐缺失 YAML；不能把“正文 hash 未变”当成
+        // “元数据也无需同步”。用户已有非空值仍由 merge 函数保留。
+        const merged = mergeFrontmatterForUpdate(
+          parsed.frontmatter,
+          node_token,
+          objToken,
+          feishuTitle,
+          syncTime,
+          meta,
+        );
+        const existingMetaHash = typeof parsed.frontmatter.sync_meta_hash === 'string'
+          ? parsed.frontmatter.sync_meta_hash
+          : '';
+        merged.sync_meta_hash = existingMetaHash || metadataHash(remote.meta);
+        const metadataContent = assembleMd(merged, processedMd);
+        if (metadataContent !== existing) {
+          await createRecoverySnapshot(deps.app.vault.adapter, {
+            originalPath: existingFile.path,
+            content: existing,
+            source: 'local',
+          });
+          await deps.app.vault.modify(existingFile, metadataContent);
+          deps.notice(`📋 已补齐 ${existingFile.name} 的 YAML 元数据`);
+        } else {
+          deps.notice(`⏭ 无变化 ${existingFile.name}`);
+        }
       }
     } else {
       // 新建分支
@@ -132,6 +176,7 @@ export function createFetchHandler(deps: FetchDeps) {
       await ensureFolder(deps.app, targetDir);
 
       const fm = buildInitialFrontmatter(node_token, objToken, feishuTitle, syncTime, meta);
+      fm.sync_meta_hash = metadataHash(remote.meta);
       const content = assembleMd(fm, processedMd);
 
       // 检查文件是否已存在（同名不同 feishu_id）
@@ -176,6 +221,14 @@ export function createFetchHandler(deps: FetchDeps) {
       protocolVersion: proposal.protocolVersion,
     };
   };
+}
+
+function nonEmptyMeta(meta: FetchRequest['meta']): Record<string, unknown> {
+  if (!meta || typeof meta !== 'object') return {};
+  return Object.fromEntries(Object.entries(meta).filter(([, value]) => {
+    if (value === undefined || value === null || value === '') return false;
+    return !Array.isArray(value) || value.length > 0;
+  }));
 }
 
 async function createPendingProposal(

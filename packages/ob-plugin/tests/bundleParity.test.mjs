@@ -44,8 +44,8 @@ test('the shipped bundle contains the verified runtime default and token fallbac
   );
 });
 
-test('the shipped bundle reports the fs-TB identity', () => {
-  assert.equal(/\[fs-TB\]/.test(runtime), true);
+test('the shipped bundle reports the KnowFlow identity', () => {
+  assert.equal(/\[KnowFlow\]/.test(runtime), true);
   assert.equal(/\[sync\] feishu-sync (?:loaded|unloaded)/.test(runtime), false);
 });
 

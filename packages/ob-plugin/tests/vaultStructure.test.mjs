@@ -19,6 +19,10 @@ const {
   isAlwaysProtectedPath,
   isProtectedDocumentPath,
 } = await import('../src/vaultStructure.ts');
+const {
+  normalizeDomainThemeTitle,
+  stripEncodingPrefixes,
+} = await import('../src/knowledgeContract.ts');
 
 test('fixed roots map to the documented areas', () => {
   assert.equal(fixedVaultArea('🪧导引/AI系统'), 'guide');
@@ -41,10 +45,19 @@ test('guide, attachments and AGENTS are excluded from document automation', () =
     '🪧导引/AI系统/SPEC.md',
     '3️⃣附件文件/Lark/image.png',
     'AGENTS.md',
-    '.obsidian/plugins/fs-TB/main.js',
+    '.obsidian/plugins/knowflow/main.js',
+    '0️⃣输入/💡碎片输入_闪念/_assets/image.png',
+    '1️⃣📚知识池/🔵工作_正财/assets/photo.jpg',
   ]) {
     assert.equal(isAlwaysProtectedPath(path), true, path);
     assert.equal(isProtectedDocumentPath(path), true, path);
   }
   assert.equal(isProtectedDocumentPath('0️⃣输入/💡碎片输入_闪念/记录.md'), false);
+});
+
+test('stripEncodingPrefixes and normalizeDomainThemeTitle clean legacy prefixes and separators', () => {
+  assert.equal(stripEncodingPrefixes('D01 · Z183 · WorkBuddy 微信小程序'), 'WorkBuddy 微信小程序');
+  assert.equal(stripEncodingPrefixes('Z02 · J15.a1 · S02 · a4 · 好梦遗失'), '好梦遗失');
+  assert.equal(normalizeDomainThemeTitle('生活 · 个人管理 · 工具'), '生活｜个人管理｜工具');
+  assert.equal(normalizeDomainThemeTitle('技术·基础设施'), '技术｜基础设施');
 });

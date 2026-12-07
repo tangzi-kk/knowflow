@@ -40,8 +40,50 @@ export declare function calloutXmlToMeta(xml: string): Partial<KnowledgeMeta>;
  * 多个 callout 块由调用方拆分后逐个调用。
  */
 export declare function feishuCalloutToOB(xml: string): string;
+export interface RawCalloutConversion {
+    /** 转换后的完整文本。 */
+    content: string;
+    /** 成功转换的 callout 块数（含元数据块与分栏块）。 */
+    converted: number;
+    /** 其中元数据卡片块数。 */
+    metadata: number;
+    /** 其中分栏 (grid) 块数。 */
+    grids?: number;
+    /** 未转换、保持原文的 `<callout` 标签数。 */
+    skipped: {
+        /** 位于 ``` / ~~~ 代码块或行内代码中。 */
+        inCode: number;
+        /** 缺少 `</callout>`。 */
+        unclosed: number;
+        /** 嵌套 callout（整段保持原文）。 */
+        nested: number;
+        /** 开标签不在行首（如段落中间、列表项内），无法安全改为块级 callout。 */
+        inline: number;
+    };
+}
 /**
- * 批量将飞书 XML 里的所有 callout 块转换为 OB callout。
+ * 将 Markdown 中的 <grid><column ...>...</column></grid> 标签转换为 Obsidian 原生康奈尔 3:7 分栏 Callout。
+ */
+export declare function convertRawGridsInMarkdown(md: string): {
+    content: string;
+    converted: number;
+};
+/**
+ * 把 Markdown 中飞书 lark-cli 导出的裸 `<callout>` / `<grid>` 标签转换为 Obsidian 原生 callout 与康奈尔分栏。
+ *
+ * - 跳过 ``` / ~~~ 代码块与行内代码；
+ * - Markdown 内容逐行加 `> `，空行变 `>`，已有 `>` 变 `>>`；HTML 内容转纯文本行；
+ * - 元数据卡片 → `> [!metadata]+`，其余按 background-color 映射类型（无则 tip）；
+ * - 转换后的 callout 前后保证空行；嵌套 / 未闭合 / 非行首的标签保持原文；
+ * - 幂等：转换结果不再含 `<callout` / `<grid`，二次运行 converted=0。
+ */
+export declare function convertRawCalloutsInMarkdown(md: string): RawCalloutConversion;
+/**
+ * Markdown 笔记全文转换：保护头部 YAML frontmatter 不被改动，仅转换正文。
+ */
+export declare function convertRawCalloutsInNote(content: string): RawCalloutConversion;
+/**
+ * 批量将飞书 XML / Markdown 里的所有 callout 块转换为 OB callout。
  */
 export declare function convertFeishuCalloutsToOB(xml: string): string;
 /**

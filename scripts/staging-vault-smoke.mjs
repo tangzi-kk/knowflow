@@ -21,18 +21,18 @@ if (!sourceData) throw new Error('usage: node scripts/staging-vault-smoke.mjs /a
 const stagingRoot = await mkdtemp(path.join(tmpdir(), `knowflow-${version}-vault-smoke-`));
 try {
   const pluginsRoot = path.join(stagingRoot, '.obsidian/plugins');
-  const archive = path.join(root, `artifacts/fs-TB-Obsidian-${version}.zip`);
+  const archive = path.join(root, `artifacts/KnowFlow-Obsidian-${version}.zip`);
   await mkdir(pluginsRoot, { recursive: true });
   await execFileAsync('unzip', ['-q', archive, '-d', pluginsRoot]);
 
-  const pluginRoot = path.join(pluginsRoot, 'fs-TB');
+  const pluginRoot = path.join(pluginsRoot, 'knowflow');
   const before = await readFile(sourceData);
   await copyFile(sourceData, path.join(pluginRoot, 'data.json'));
   const after = await readFile(path.join(pluginRoot, 'data.json'));
   if (!before.equals(after)) throw new Error('staged data.json changed during installation');
 
   const manifest = JSON.parse(await readFile(path.join(pluginRoot, 'manifest.json'), 'utf8'));
-  if (manifest.id !== 'fs-TB' || manifest.version !== version) {
+  if (manifest.id !== 'knowflow' || manifest.version !== version) {
     throw new Error(`unexpected staged manifest: ${manifest.id} ${manifest.version}`);
   }
   const files = (await readdir(pluginRoot)).sort();
@@ -42,7 +42,7 @@ try {
   }
 
   console.log(`staging-vault-smoke: PASS`);
-  console.log(`manifest: fs-TB ${version}`);
+  console.log(`manifest: knowflow ${version}`);
   console.log('data.json: byte-identical');
   console.log(`plugin-files: ${files.join(' ')}`);
 } finally {

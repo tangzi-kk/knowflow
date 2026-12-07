@@ -10,9 +10,18 @@ class BindingConflictError extends Error {
 
 export function extractFeishuId(content: string): string | null {
   const normalized = content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  const frontmatter = normalized.match(/^---[ \t]*\n([\s\S]*?)\n---(?:\n|$)/)?.[1];
+  const frontmatter =
+    normalized.match(/^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/)?.[1]
+    ?? normalized.match(
+      /^(?:(?:#[^\n]+|<title>[^\n]*<\/title>)[ \t]*\n)?(?:\n)*```(?:yaml|yml)[ \t]*\n(?:---[ \t]*\n)?([\s\S]*?)(?:\n---[ \t]*)?\n```[ \t]*(?:\n|$)/i,
+    )?.[1]
+    ?? normalized.match(
+      /^(?:(?:#[^\n]+|<title>[^\n]*<\/title>)[ \t]*\n)(?:\n)*---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/,
+    )?.[1];
   if (!frontmatter) return null;
-  const match = frontmatter.match(/^feishu_id[ \t]*:[ \t]*(?:"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)'|([A-Za-z0-9_-]+))[ \t]*$/m);
+  const match = frontmatter.match(
+    /^(?:feishu_id|飞书记录ID)[ \t]*:[ \t]*(?:"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)'|([A-Za-z0-9_-]+))[ \t]*$/m,
+  );
   return match?.[1] ?? match?.[2] ?? match?.[3] ?? null;
 }
 

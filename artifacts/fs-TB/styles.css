@@ -1,0 +1,193 @@
+/** KnowFlow Obsidian UI */
+
+.fstb-settings-root {
+  container-type: inline-size;
+}
+
+.fstb-title {
+  margin-bottom: 6px !important;
+}
+
+.fstb-settings-intro {
+  margin: 0 0 20px;
+}
+
+.fstb-settings-section {
+  margin: 0 0 24px;
+  padding-top: 4px;
+}
+
+.fstb-settings-section + .fstb-settings-section {
+  padding-top: 20px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.fstb-settings-section h3 {
+  margin: 0 0 10px;
+  font-size: 1.05em;
+}
+
+.fstb-settings-section-advanced {
+  color: var(--text-muted);
+}
+
+.fstb-status-card {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  color: var(--text-normal);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+}
+
+.fstb-info-box {
+  padding: 10px 14px;
+  background: #E8F8EE;
+  border-left: 3px solid #07C160;
+  border-radius: 0 6px 6px 0;
+  margin-bottom: 16px;
+  font-size: 13px;
+  color: var(--text-normal);
+}
+
+/* ── 系统属性隐藏 ── */
+body.fstb-hide-system-properties .metadata-property[data-property-key^="_sys_"],
+body.fstb-hide-system-properties .metadata-property[data-property-name^="_sys_"],
+body.fstb-hide-system-properties [data-property-key^="_sys_"],
+body.fstb-hide-system-properties [data-property-name^="_sys_"],
+body.fstb-hide-system-properties .metadata-property:has(.metadata-property-key-input[value^="_sys_"]),
+body.fstb-hide-system-properties .metadata-property:has(.metadata-property-key-input[aria-label^="_sys_"]),
+body.fstb-hide-system-properties .metadata-property:has(.metadata-property-key input[value^="_sys_"]),
+body.fstb-hide-system-properties .metadata-property:has(.metadata-property-key span[title^="_sys_"]),
+body.fstb-hide-system-properties .metadata-property:has(.metadata-property-key-inner[title^="_sys_"]) {
+  display: none !important;
+}
+
+.fstb-system-property-hidden {
+  display: none !important;
+}
+
+/* 整理事务预览 */
+.fstb-encoding-preview-list {
+  display: grid;
+  gap: 8px;
+  max-height: min(26vh, 240px);
+  margin: 12px 0;
+  overflow-y: auto;
+}
+
+.fstb-encoding-preview-row {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.fstb-plan-blockers,
+.fstb-plan-conflicts,
+.fstb-plan-warnings {
+  padding: 8px 10px;
+  margin: 8px 0;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.fstb-plan-blockers > span,
+.fstb-plan-conflicts > span,
+.fstb-plan-warnings > span {
+  display: block;
+  max-height: 96px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  padding-top: 4px;
+}
+
+.fstb-plan-blockers,
+.fstb-plan-conflicts {
+  background: rgba(var(--color-red-rgb), 0.12);
+  color: var(--text-error);
+}
+
+.fstb-plan-warnings {
+  background: rgba(var(--color-yellow-rgb), 0.12);
+}
+
+.fstb-advanced-actions {
+  margin: 12px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+}
+
+.fstb-advanced-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.fstb-advanced-row input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.fstb-recent-sync-list {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+/* 设置页窄宽度：标题/说明与控件分行，避免开关压住文案。 */
+@media (max-width: 520px) {
+  .fstb-title {
+    font-size: 1.35em;
+  }
+
+  .fstb-settings-section .setting-item {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .fstb-settings-section .setting-item-info,
+  .fstb-settings-section .setting-item-control {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .fstb-settings-section .setting-item-control {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .fstb-settings-section .setting-item-control input[type='text'] {
+    width: 100%;
+  }
+}
+
+@container (max-width: 520px) {
+  .fstb-title {
+    font-size: 1.35em;
+  }
+
+  .fstb-settings-section .setting-item {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .fstb-settings-section .setting-item-info,
+  .fstb-settings-section .setting-item-control {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .fstb-settings-section .setting-item-control {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .fstb-settings-section .setting-item-control input[type='text'] {
+    width: 100%;
+  }
+}

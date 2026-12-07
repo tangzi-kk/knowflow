@@ -6,8 +6,8 @@
 
 最终交付标准：
 
-- Obsidian 端优先对齐并产出到 `/Users/changbeifenggongzuoshi/my/插件设计/Obsidian-fs-TB`。
-- 浏览器扩展产物可从 `/Users/changbeifenggongzuoshi/my/插件设计/sync-plugin/extension/dist` 加载。
+- Obsidian 端优先对齐并产出到 `/Users/tangtang/my/插件设计/Obsidian-fs-TB`。
+- 浏览器扩展产物可从 `/Users/tangtang/my/插件设计/sync-plugin/extension/dist` 加载。
 - 三入口拉取链路成立：飞书页面悬浮按钮、Obsidian 命令、Clipper 占位文件兼容。
 - HTTP 辅通道保留：`/status`、`/tree`、`/exists`、`/fetch`、`/pushback` 可用于扩展和本地验证。
 - 回写链路保留：当前文件可按 `feishu_id` / `feishu_doc_id` 回写飞书，并维护 `sync_hash` / `sync_time`。

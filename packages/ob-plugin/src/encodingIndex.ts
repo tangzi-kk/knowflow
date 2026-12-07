@@ -10,7 +10,7 @@ import { isProtectedDocumentPath } from './vaultStructure.js';
 
 const INDEX_PATH = '.feishu-sync/编码索引.md';
 const RUNTIME_DIR = '.feishu-sync';
-const PROTECTED_PATH_RE = /^(?:(?:.*\/)?AGENTS(?:\.md)?$|🪧导引(?:\/|$)|3️⃣附件文件(?:\/|$)|\.[^/]+(?:\/|$))/;
+const PROTECTED_PATH_RE = /^(?:(?:.*\/)?AGENTS(?:\.md)?$|(?:🧭导引|🪧导引)(?:\/|$)|3️⃣附件文件(?:\/|$)|\.[^/]+(?:\/|$))/;
 
 interface IndexRow {
   code: string;

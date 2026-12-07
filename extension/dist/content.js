@@ -881,6 +881,17 @@
     \u5173\u8054\u6587\u6863: [],
     \u5173\u8054\u4EBA\u7269: []
   });
+  var LEGACY_STATUS_MAP = Object.freeze({
+    \u6536\u96C6: "\u6536\u96C6",
+    \u6574\u7406\u4E2D: "\u6574\u7406\u4E2D",
+    \u8FDB\u884C\u4E2D: "\u6574\u7406\u4E2D",
+    \u5DF2\u6D88\u5316: "\u5DF2\u6D88\u5316",
+    \u5DF2\u5B8C\u6210: "\u5DF2\u6D88\u5316",
+    \u5B8C\u6210: "\u5DF2\u6D88\u5316",
+    \u5E94\u7528\u4E2D: "\u5E94\u7528\u4E2D",
+    \u5DF2\u5F52\u6863: "\u5DF2\u5F52\u6863",
+    \u5F52\u6863: "\u5DF2\u5F52\u6863"
+  });
 
   // src/content/content.ts
   var FAB_ID = "feishu-sync-fab";

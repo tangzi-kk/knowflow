@@ -1,7 +1,7 @@
 /**
- * KnowFlow 唯一 Ribbon 入口。
+ * KnowFlow 4.6 Ribbon 入口。
  *
- * Ribbon 只负责打开轻量菜单；不会注册持久 View，也不会直接执行编码写入。
+ * 结构化组织日常采集、知识库编码与系统运维菜单，不常驻冗余 View。
  */
 import { Menu, Modal, Notice, TFile, type App } from 'obsidian';
 import type { FeishuSyncPlugin } from './main.js';
@@ -12,6 +12,9 @@ import {
 } from './encodingUi.js';
 import { exportActivityLog, rebuildEncodingIndex } from './encodingIndex.js';
 import { refreshMapping } from './mapping.js';
+import { openFetchToDirectory } from './fetchEntrypoints.js';
+import { pushbackSingleFile } from './commands.js';
+import { captureSaveLogs } from './saveLogger.js';
 
 const registeredPlugins = new WeakSet<FeishuSyncPlugin>();
 
@@ -19,17 +22,27 @@ const registeredPlugins = new WeakSet<FeishuSyncPlugin>();
 export function registerKnowFlowRibbon(plugin: FeishuSyncPlugin): void {
   if (registeredPlugins.has(plugin)) return;
 
-  plugin.addRibbonIcon('workflow', '整理与同步', (event) => {
+  plugin.addRibbonIcon('layers', '整理与同步', (event) => {
     const menu = new Menu();
-    const targets = currentFileTreeTargets(plugin.app);
+    const activeFile = plugin.app.workspace.getActiveFile();
+    const isMd = activeFile instanceof TFile && activeFile.extension === 'md';
 
+    // ─── 1. 日常采集与同步 ───
     menu.addItem((item) => item
-      .setTitle('修改当前文档标签并整理…')
-      .setIcon('list-checks')
-      .setDisabled(targets.length === 0)
+      .setTitle('拉取飞书文档…')
+      .setIcon('download')
       .onClick(() => {
-        void openTagAssignmentPanel(plugin, targets, targets.length > 1 ? 'selection' : targetKind(targets[0]));
+        openFetchToDirectory(plugin, plugin.settings.defaultDir);
       }));
+
+    if (isMd && activeFile) {
+      menu.addItem((item) => item
+        .setTitle('回写当前文件到飞书')
+        .setIcon('upload')
+        .onClick(() => {
+          void pushbackSingleFile(plugin, activeFile);
+        }));
+    }
 
     const pending = plugin.getPendingKnowledgePlans();
     menu.addItem((item) => item
@@ -49,6 +62,18 @@ export function registerKnowFlowRibbon(plugin: FeishuSyncPlugin): void {
         ).open();
       }));
 
+    menu.addSeparator();
+
+    // ─── 2. 知识库编码与整理 ───
+    menu.addItem((item) => item
+      .setTitle('修改当前文档标签并整理…')
+      .setIcon('tag')
+      .setDisabled(!isMd)
+      .onClick(() => {
+        if (!activeFile) return;
+        void openTagAssignmentPanel(plugin, [activeFile.path], 'file');
+      }));
+
     menu.addItem((item) => item
       .setTitle('自动识别并整理全库文档')
       .setIcon('scan-search')
@@ -56,12 +81,14 @@ export function registerKnowFlowRibbon(plugin: FeishuSyncPlugin): void {
         void openAutoRecognitionPreview(plugin);
       }));
 
+    menu.addSeparator();
+
+    // ─── 3. 系统运维与审计 ───
     menu.addItem((item) => item
       .setTitle('同步状态与最近记录')
       .setIcon('activity')
       .onClick(() => new SyncStatusModal(plugin.app, plugin).open()));
 
-    menu.addSeparator();
     menu.addItem((item) => item
       .setTitle('刷新目录映射')
       .setIcon('refresh-cw')
@@ -73,6 +100,7 @@ export function registerKnowFlowRibbon(plugin: FeishuSyncPlugin): void {
           new Notice(`❌ 刷新目录映射失败：${messageOf(error)}`);
         }
       }));
+
     menu.addItem((item) => item
       .setTitle('重建编码索引')
       .setIcon('database')
@@ -84,6 +112,7 @@ export function registerKnowFlowRibbon(plugin: FeishuSyncPlugin): void {
           new Notice(`❌ 重建编码索引失败：${messageOf(error)}`);
         }
       }));
+
     menu.addItem((item) => item
       .setTitle('导出同步日志')
       .setIcon('file-output')
@@ -105,46 +134,57 @@ export function registerKnowFlowRibbon(plugin: FeishuSyncPlugin): void {
   registeredPlugins.add(plugin);
 }
 
-function currentFileTreeTargets(app: App): string[] {
-  const active = app.workspace.getActiveFile();
-  return active instanceof TFile && active.extension === 'md' ? [active.path] : [];
-}
-
-function targetKind(path: string | undefined): 'file' | 'directory' {
-  return path?.endsWith('.md') ? 'file' : 'directory';
-}
-
 class SyncStatusModal extends Modal {
   constructor(app: App, private readonly plugin: FeishuSyncPlugin) {
     super(app);
   }
 
   onOpen(): void {
-    this.titleEl.setText('同步状态');
-    const server = this.plugin.state.serverRunning ? '已连接' : '未连接';
+    this.titleEl.setText('KnowFlow 状态与审计中心');
+    const { contentEl } = this;
+    contentEl.empty();
+
+    const server = this.plugin.state.serverRunning ? '已连接 (端口: ' + this.plugin.settings.port + ')' : '未连接';
     const cli = this.plugin.state.larkCliResolved
       ? `${this.plugin.state.larkCliVersion} · ${this.plugin.state.larkCliResolved}`
-      : '未找到（本地整理仍可使用）';
-    this.contentEl.createEl('p', { text: `本地服务：${server}` });
-    this.contentEl.createEl('p', { text: `lark-cli：${cli}` });
-    this.contentEl.createEl('h4', { text: '最近同步' });
+      : '未就绪（本地短编码与事务仍可使用）';
 
+    const card = contentEl.createDiv({ cls: 'fstb-status-card' });
+    card.createEl('div', { text: `本地服务: ${server}` });
+    card.createEl('div', { text: `命令行工具: ${cli}` });
+    card.createEl('div', { text: `知识库 Space ID: ${this.plugin.settings.spaceId || '未配置'}` });
+
+    contentEl.createEl('h4', { text: '最近同步记录' });
     const recent = this.plugin.state.recentSyncs.slice(0, 10);
     if (recent.length === 0) {
-      this.contentEl.createEl('p', {
+      contentEl.createEl('p', {
         text: '暂无同步记录。',
         cls: 'setting-item-description',
       });
-      return;
+    } else {
+      const list = contentEl.createEl('ul', { cls: 'fstb-recent-sync-list' });
+      for (const entry of recent) {
+        const status = entry.status === 'failed' ? '❌' : entry.status === 'skipped' ? '⏭' : '✅';
+        list.createEl('li', {
+          text: `${status} ${entry.title ?? entry.kind} · ${entry.path ?? entry.action ?? entry.time}`,
+        });
+      }
     }
 
-    const list = this.contentEl.createEl('ul', { cls: 'fstb-recent-sync-list' });
-    for (const entry of recent) {
-      const status = entry.status === 'failed' ? '❌' : entry.status === 'skipped' ? '⏭' : '✅';
-      list.createEl('li', {
-        text: `${status} ${entry.title ?? entry.kind} · ${entry.path ?? entry.action ?? entry.time}`,
-      });
-    }
+    contentEl.createEl('h4', { text: '系统操作与保存日志速览 (最近 15 行)' });
+    const logBox = contentEl.createEl('pre', {
+      cls: 'fstb-log-preview-box',
+    });
+    logBox.style.maxHeight = '150px';
+    logBox.style.overflow = 'auto';
+    logBox.style.backgroundColor = 'var(--background-secondary)';
+    logBox.style.padding = '8px';
+    logBox.style.fontSize = '11px';
+    logBox.setText('正在抓取 save.log...');
+
+    void captureSaveLogs(this.app.vault.adapter, 15).then((logs) => {
+      logBox.setText(logs);
+    });
   }
 
   onClose(): void {

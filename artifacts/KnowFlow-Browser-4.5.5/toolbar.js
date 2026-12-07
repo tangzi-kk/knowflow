@@ -29,6 +29,39 @@
     return Boolean(requestId) && requestId === state.requestId && (state.phase === "loading" || state.phase === "streaming");
   }
 
+  // src/content/clipboard.ts
+  async function copyTextWithFallback(text) {
+    const value = text.trim();
+    if (!value) return false;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch {
+    }
+    if (typeof document === "undefined" || typeof document.execCommand !== "function") {
+      return false;
+    }
+    const textarea = document.createElement("textarea");
+    textarea.value = value;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "-10000px";
+    textarea.style.left = "-10000px";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    try {
+      return document.execCommand("copy");
+    } catch {
+      return false;
+    } finally {
+      textarea.remove();
+    }
+  }
+
   // src/content/toolbar.ts
   (function() {
     const MAIN_SCENE_IDS = ["save", "append", "refine"];
@@ -43,6 +76,7 @@
     let toolbarConfig = getDefaultToolbarConfig();
     let knowledgeScenes = getDefaultKnowledgeScenes();
     let moreOpen = false;
+    let toolbarPointerActive = false;
     let geminiSessionAlive = true;
     let aiRequestInFlight = false;
     let selectionDebounceTimer = null;
@@ -1279,10 +1313,19 @@
         const action = btn.dataset.action;
         if (action) handleCapsuleAction(action, btn);
       });
-      capsule.addEventListener(
-        "mousedown",
-        (e) => e.preventDefault()
-      );
+      capsule.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        toolbarPointerActive = true;
+        window.setTimeout(() => {
+          toolbarPointerActive = false;
+        }, 500);
+      });
+    }
+    function isToolbarEvent(event) {
+      if (!host) return false;
+      const target = event.target;
+      if (target && host.contains(target)) return true;
+      return event.composedPath().includes(host);
     }
     function showToast(message) {
       if (!shadow) return;
@@ -1295,6 +1338,10 @@
       }, 1600);
     }
     async function handleCapsuleAction(action, btn) {
+      if (selectionDebounceTimer) {
+        window.clearTimeout(selectionDebounceTimer);
+        selectionDebounceTimer = null;
+      }
       const text = lastSelection.trim();
       const domain = window.location.hostname;
       if (action === "more") {
@@ -1305,22 +1352,19 @@
       }
       const scene = knowledgeScenes.find((item) => item.id === action);
       if (scene?.action === "copy") {
-        if (text) {
-          try {
-            await navigator.clipboard.writeText(text);
-            const originalHTML = btn.innerHTML;
-            btn.innerHTML = iconSVG(
-              '<polyline points="3 8l3 3 7-7"/>'
-            );
-            btn.classList.add("copied");
-            setTimeout(() => {
-              btn.innerHTML = originalHTML;
-              btn.classList.remove("copied");
-            }, 1200);
-          } catch {
-          }
+        const copied = await copyTextWithFallback(text);
+        if (copied) {
+          const originalHTML = btn.innerHTML;
+          btn.innerHTML = iconSVG(
+            '<polyline points="3 8l3 3 7-7"/>'
+          );
+          btn.classList.add("copied");
+          setTimeout(() => {
+            btn.innerHTML = originalHTML;
+            btn.classList.remove("copied");
+          }, 1200);
         }
-        showToast("\u5DF2\u590D\u5236");
+        showToast(copied ? "\u5DF2\u590D\u5236" : "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u4F7F\u7528\u7CFB\u7EDF\u5FEB\u6377\u952E\u590D\u5236");
         hideToolbar();
         return;
       }
@@ -1442,7 +1486,8 @@
       }
     }
     function setupGlobalListeners() {
-      document.addEventListener("mouseup", () => {
+      document.addEventListener("mouseup", (event) => {
+        if (toolbarPointerActive || isToolbarEvent(event)) return;
         if (selectionDebounceTimer) clearTimeout(selectionDebounceTimer);
         selectionDebounceTimer = window.setTimeout(() => {
           checkRouteChange();
@@ -1466,7 +1511,7 @@
       });
       document.addEventListener("mousedown", (e) => {
         if (state.phase === "idle") return;
-        if (host && !host.contains(e.target)) {
+        if (!toolbarPointerActive && !isToolbarEvent(e)) {
           hideToolbar();
         }
       });
@@ -1478,6 +1523,7 @@
       window.addEventListener(
         "scroll",
         () => {
+          if (toolbarPointerActive) return;
           if (state.phase !== "idle") hideToolbar();
         },
         { passive: true, capture: true }

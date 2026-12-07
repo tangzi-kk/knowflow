@@ -3,6 +3,9 @@ import test from 'node:test';
 import {
   assembleFile,
   calloutXmlToMeta,
+  convertRawCalloutsInMarkdown,
+  convertRawCalloutsInNote,
+  convertRawGridsInMarkdown,
   inspectFrontmatter,
   metaToCalloutXml,
 } from '../packages/shared/dist/index.js';
@@ -86,4 +89,224 @@ test('Feishu metadata callout round-trips all human fields without leaking XML',
   assert.deepEqual(output.关联人物, ['测试用户']);
   assert.equal(output.概述, '包含 < 和 & 的概述');
   assert.equal(output.文档ID, input.文档ID);
+});
+
+test('multi-modal YAML inspection extracts fenced codeblock frontmatter and normalizes to Scheme A standard frontmatter', () => {
+  const realVaultSample = [
+    '# L16.a1 · 个人工作伙伴系统设计（时伴 + 6 伙伴）',
+    '',
+    '```yaml',
+    '---',
+    '协议版本: 1',
+    '文档ID: "562f5f41-1f21-4bca-a562-33be8ce5f11e"',
+    '标签: "#🌐L_领域"',
+    '编码: 26_0830_L_16_a1',
+    '短编码: L16.a1',
+    '来源: "2️⃣输出/石柯然小队"',
+    '日期: "2026-08-30"',
+    '日期索引: "#周日"',
+    '关键词: ["#个人工作伙伴系统设计", "#时伴"]',
+    '评分: "#3"',
+    '状态: "#进行中"',
+    '索引_操作: "#想法"',
+    '索引_反馈: "#初稿"',
+    '飞书记录ID: "EwnPwKMxFiPO0NkuPSvcIWIjn7f"',
+    '---',
+    '```',
+    '',
+    '正文段落内容',
+  ].join('\n');
+
+  const inspected = inspectFrontmatter(realVaultSample);
+  assert.equal(inspected.status, 'valid');
+  assert.equal(inspected.frontmatter?.标签, 'L');
+  assert.equal(inspected.frontmatter?.输入, '2️⃣输出/石柯然小队');
+  assert.equal(inspected.frontmatter?.feishu_id, 'EwnPwKMxFiPO0NkuPSvcIWIjn7f');
+  assert.equal(inspected.frontmatter?.状态, '整理中');
+  assert.equal(inspected.frontmatter?.评分, 3);
+  assert.deepEqual(inspected.frontmatter?.日期索引, ['#周日']);
+  assert.deepEqual(inspected.frontmatter?.['索引_操作&反馈'], ['想法', '初稿']);
+  assert.equal('飞书记录ID' in (inspected.frontmatter ?? {}), false);
+  assert.equal('来源' in (inspected.frontmatter ?? {}), false);
+
+  // 方案 A：保存时在第 0 行写入标准 --- Frontmatter，去除 ```yaml 代码块包裹，且保留原 # 标题于正文首行
+  const saved = assembleFile(inspected.frontmatter ?? {}, inspected.body);
+  assert.equal(saved.startsWith('---\n协议版本: 1\n'), true);
+  assert.equal(saved.includes('```yaml'), false);
+  assert.match(saved, /\n---\n\n# L16\.a1 · 个人工作伙伴系统设计（时伴 \+ 6 伙伴）\n\n正文段落内容$/);
+});
+
+test('raw metadata callout becomes a metadata card and keeps every line', () => {
+  const md = [
+    '正文前',
+    '<callout emoji="📋">',
+    '**元数据-精简**',
+    '- 标签：🪧D_导引',
+    '- **状态**：已消化',
+    '**系统信息**',
+    '- 编码：26_1027_D_35',
+    '</callout>',
+    '正文后',
+  ].join('\n');
+  const result = convertRawCalloutsInMarkdown(md);
+  assert.equal(result.converted, 1);
+  assert.equal(result.metadata, 1);
+  assert.equal(result.content, [
+    '正文前',
+    '',
+    '> [!metadata]+ 📋 元数据-精简 · 系统信息',
+    '> - 标签：🪧D_导引',
+    '> - **状态**：已消化',
+    '> **系统信息**',
+    '> - 编码：26_1027_D_35',
+    '',
+    '正文后',
+  ].join('\n'));
+});
+
+test('raw markdown body callout keeps blank lines, headings and nested quotes', () => {
+  const md = '<callout emoji="💡" background-color="medium-red">\n## 小标题\n\n- [[双链]]\n> 引用\n</callout>\n';
+  const result = convertRawCalloutsInMarkdown(md);
+  assert.equal(result.converted, 1);
+  assert.equal(result.metadata, 0);
+  assert.equal(result.content, '> [!warning] 💡\n> ## 小标题\n>\n> - [[双链]]\n>> 引用\n');
+});
+
+test('raw HTML callout is flattened to quoted text lines with default tip type', () => {
+  const md = '<callout emoji="✅"><p>第一段 <b>粗</b></p><ul><li>条目</li></ul></callout>';
+  const result = convertRawCalloutsInMarkdown(md);
+  assert.equal(result.content, '> [!tip] ✅\n> 第一段 粗\n> 条目');
+});
+
+test('callouts inside code fences or inline code are left untouched', () => {
+  const md = [
+    '```xml',
+    '<callout emoji="💡">',
+    '代码',
+    '</callout>',
+    '```',
+    '行内 `<callout emoji="x">a</callout>` 示例',
+  ].join('\n');
+  const result = convertRawCalloutsInMarkdown(md);
+  assert.equal(result.converted, 0);
+  assert.equal(result.skipped.inCode, 2);
+  assert.equal(result.content, md);
+});
+
+test('raw callout conversion is idempotent', () => {
+  const md = 'A\n<callout emoji="🎯">\n目标\n</callout>\nB\n';
+  const first = convertRawCalloutsInMarkdown(md);
+  assert.equal(first.converted, 1);
+  assert.equal(first.content, 'A\n\n> [!tip] 🎯\n> 目标\n\nB\n');
+  const second = convertRawCalloutsInMarkdown(first.content);
+  assert.equal(second.converted, 0);
+  assert.equal(second.content, first.content);
+});
+
+test('unclosed and nested callouts keep their original text', () => {
+  const unclosed = '<callout emoji="❌">\n没有闭合\n';
+  const a = convertRawCalloutsInMarkdown(unclosed);
+  assert.equal(a.content, unclosed);
+  assert.equal(a.skipped.unclosed, 1);
+
+  const nested = '<callout emoji="1">\n外\n<callout emoji="2">\n内\n</callout>\n</callout>\n';
+  const b = convertRawCalloutsInMarkdown(nested);
+  assert.equal(b.content, nested);
+  assert.equal(b.skipped.nested, 1);
+});
+
+test('note-level conversion never touches frontmatter and preserves CRLF', () => {
+  const note = '---\r\n概述: "<callout>"\r\n---\r\n<callout emoji="💡">\r\n提示\r\n</callout>\r\n';
+  const result = convertRawCalloutsInNote(note);
+  assert.equal(result.converted, 1);
+  assert.equal(result.content, '---\r\n概述: "<callout>"\r\n---\r\n> [!tip] 💡\r\n> 提示\r\n');
+});
+
+test('raw grid conversion transforms standard 2-column Cornell layout to native Obsidian callout', () => {
+  const md = [
+    '正文前',
+    '<grid>',
+    '<column width-ratio="0.200000">',
+    '**★闪记（要点｜总计）**',
+    '- **要点1**',
+    '',
+    '  - 核心内容',
+    '**总计：**总结内容',
+    '</column>',
+    '<column width-ratio="0.800000">',
+    '# 详细正文',
+    '第一段正文',
+    '',
+    '## 二级标题',
+    '第二段正文',
+    '</column>',
+    '</grid>',
+    '正文后',
+  ].join('\n');
+
+  const result = convertRawGridsInMarkdown(md);
+  assert.equal(result.converted, 1);
+  assert.equal(result.content.includes('<grid>'), false);
+  assert.equal(result.content.includes('</column>'), false);
+  assert.equal(result.content.includes('> [!cornell-37]'), true);
+  assert.equal(result.content.includes('>> [!cue] ★闪记（要点｜总计）'), true);
+  assert.equal(result.content.includes('>> [!note] 详细正文'), true);
+  // 验证 callout 内部空行带 >> 前缀，不中断引用
+  assert.equal(result.content.includes('\n>>\n'), true);
+});
+
+test('raw grid conversion converts HTML tags and nested callouts inside columns', () => {
+  const md = [
+    '<grid>',
+    '<column width-ratio="0.200000">',
+    '<p><b>★闪记（本区定位）</b></p>',
+    '<p>说明文字</p>',
+    '<hr/>',
+    '<ul><li>条目一</li><li>条目二</li></ul>',
+    '</column>',
+    '<column width-ratio="0.800000">',
+    '<callout emoji="🎯"><p><b>定位：</b>目标描述</p></callout>',
+    '<p><b>正文段落</b></p>',
+    '</column>',
+    '</grid>',
+  ].join('\n');
+
+  const result = convertRawGridsInMarkdown(md);
+  assert.equal(result.converted, 1);
+  assert.equal(result.content.includes('<p>'), false);
+  assert.equal(result.content.includes('<ul>'), false);
+  assert.equal(result.content.includes('<callout'), false);
+  assert.equal(result.content.includes('>> [!cue] ★闪记（本区定位）'), true);
+  assert.equal(result.content.includes('>>> [!tip] 🎯'), true);
+  assert.equal(result.content.includes('>>> **定位：**目标描述'), true);
+});
+
+test('convertRawCalloutsInMarkdown handles both callout and grid and is idempotent', () => {
+  const md = [
+    '<callout emoji="📋">',
+    '**元数据-精简**',
+    '- 标签：S',
+    '</callout>',
+    '',
+    '<grid>',
+    '<column width-ratio="0.200000">',
+    '**★闪记**',
+    '- 线索',
+    '</column>',
+    '<column width-ratio="0.800000">',
+    '正文内容',
+    '</column>',
+    '</grid>',
+  ].join('\n');
+
+  const first = convertRawCalloutsInMarkdown(md);
+  assert.equal(first.converted, 2);
+  assert.equal(first.metadata, 1);
+  assert.equal(first.grids, 1);
+  assert.equal(first.content.includes('<callout'), false);
+  assert.equal(first.content.includes('<grid>'), false);
+
+  const second = convertRawCalloutsInMarkdown(first.content);
+  assert.equal(second.converted, 0);
+  assert.equal(second.content, first.content);
 });

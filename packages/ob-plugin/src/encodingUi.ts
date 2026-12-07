@@ -23,10 +23,12 @@ import {
   SHORT_FILE_PREFIX_RE,
   deriveShortEncoding,
 } from './knowledgeContract.js';
-import { openFolderEncodingPanel } from './folderEncodingUi.js';
+import { openContainerReencodePanel, openFolderEncodingPanel } from './folderEncodingUi.js';
 import { isFolderEncodingContainer, isFolderEncodingExcluded } from './folderEncoding.js';
 import { isProtectedDocumentPath } from './vaultStructure.js';
 import { openFetchToDirectory } from './fetchEntrypoints.js';
+import { quarantineFilesToRefinePool, scanAndQuarantineFolder } from './refinePool.js';
+import { renameFromFirstLine } from './scientificRename.js';
 
 export type OrganizationKind = OrganizationScope['kind'];
 export type OrganizationMode = NonNullable<OrganizationScope['mode']>;
@@ -36,14 +38,43 @@ interface PluginWithKnowledgeWorkflow {
 }
 
 const FILE_EXPLORER_SOURCE = 'file-explorer-context-menu';
-const PROTECTED_PATH_RE = /^(?:(?:.*\/)?AGENTS(?:\.md)?$|🪧导引(?:\/|$)|3️⃣附件文件(?:\/|$)|\.[^/]+(?:\/|$))/;
+const PROTECTED_PATH_RE = /^(?:(?:.*\/)?AGENTS(?:\.md)?$|(?:🧭导引|🪧导引)(?:\/|$)|3️⃣附件文件(?:\/|$)|\.[^/]+(?:\/|$))/;
+import { createPushbackHandler } from './handlers/pushbackHandler.js';
+
 const registeredPlugins = new WeakSet<FeishuSyncPlugin>();
 
+export async function pushbackDocument(plugin: FeishuSyncPlugin, file: TFile): Promise<void> {
+  const handler = createPushbackHandler({
+    app: plugin.app,
+    settings: plugin.settings,
+    notice: (m) => new Notice(m),
+  });
+
+  try {
+    const key = await plugin.documentCoordinationKey(undefined, file.path);
+    const result = await plugin.syncCoordinator.run(key, undefined, () => handler({
+      method: 'POST',
+      url: '/pushback',
+      path: '/pushback',
+      query: new URLSearchParams(),
+      body: { path: file.path },
+      token: '',
+    }));
+    if (result.action === 'pushed') {
+      new Notice(`✅ 已回写：${result.title}`);
+    } else {
+      new Notice('⏭ 无变化，已跳过');
+    }
+  } catch (err) {
+    new Notice(`❌ 回写失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /**
- * 只注册一套文件树标签整理菜单。
+ * 注册文件树与编辑器标签整理与同步菜单。
  *
  * 单个目标使用 `file-menu`，多选使用 Obsidian 官方 `files-menu`；两者都严格
- * 限定 File Explorer 来源，不向编辑器、链接或其他菜单注入入口。
+ * 限定 File Explorer 来源；同时支持编辑器内正文右键 `editor-menu` 快速修正与回写。
  */
 export function registerEncodingContextMenu(plugin: FeishuSyncPlugin): void {
   if (registeredPlugins.has(plugin)) return;
@@ -55,20 +86,75 @@ export function registerEncodingContextMenu(plugin: FeishuSyncPlugin): void {
         if (source !== FILE_EXPLORER_SOURCE || !isSupportedSingleTarget(target)) return;
         if (isProtectedPath(target.path)) return;
 
-        const kind: OrganizationKind = target instanceof TFolder ? 'directory' : 'file';
         if (target instanceof TFolder) {
-          addClipMenuItem(menu, plugin, target.path);
+          const whitelist = plugin.settings.folderAutoEncodingWhitelist;
+          const isContainer = isFolderEncodingContainer(target.path);
+          const isCodableFolder = !isFolderEncodingExcluded(target.path, whitelist);
+
+          if (isContainer || isCodableFolder) {
+            menu.addItem((item) => item
+              .setTitle('重新编码此容器（目录 + 文档）…')
+              .setIcon('folder-cog')
+              .onClick(() => {
+                void openContainerReencodePanel(plugin, [target.path]);
+              }));
+          }
+          addTagAssignmentMenuItem(menu, plugin, [target.path], 'directory', '修改容器内文档标签…');
+
+          if (!isContainer && isCodableFolder) {
+            menu.addSeparator();
+            menu.addItem((item) => item
+              .setTitle('整理同级文件夹组编码…')
+              .setIcon('list-ordered')
+              .onClick(() => {
+                void openFolderEncodingPanel(plugin, target.path);
+              }));
+          }
+
           menu.addSeparator();
+          addClipMenuItem(menu, plugin, target.path);
+
+          menu.addSeparator();
+          menu.addItem((item) => item
+            .setTitle('筛选废话/空文档到废话池')
+            .setIcon('filter')
+            .onClick(() => {
+              void scanAndQuarantineFolder(plugin.app, target, plugin.settings.refinePoolDir);
+            }));
+          return;
         }
-        if (target instanceof TFolder
-          && (isFolderEncodingContainer(target.path)
-            || !isFolderEncodingExcluded(target.path, plugin.settings.folderAutoEncodingWhitelist))) {
-          addFolderEncodingMenuItem(menu, plugin, target.path);
+
+        if (target instanceof TFile && target.extension === 'md') {
+          addTagAssignmentMenuItem(menu, plugin, [target.path], 'file', '修改标签与编码…');
+          menu.addItem((item) => item
+            .setTitle('按正文首行重命名…')
+            .setIcon('pencil')
+            .onClick(() => {
+              void renameFromFirstLine(plugin, target);
+            }));
+          menu.addItem((item) => item
+            .setTitle('按当前目录重新分配编码')
+            .setIcon('hash')
+            .onClick(() => {
+              void plugin.reencodeFileToParent(target);
+            }));
+
+          menu.addSeparator();
+          menu.addItem((item) => item
+            .setTitle('回写到飞书')
+            .setIcon('upload')
+            .onClick(() => {
+              void pushbackDocument(plugin, target);
+            }));
+
+          menu.addSeparator();
+          menu.addItem((item) => item
+            .setTitle('移入待精炼废话池')
+            .setIcon('trash-2')
+            .onClick(() => {
+              void quarantineFilesToRefinePool(plugin.app, [target], true, plugin.settings.refinePoolDir);
+            }));
         }
-        const title = kind === 'directory'
-          ? '修改此目录标签（含子目录）…'
-          : '修改此文档标签…';
-        addTagAssignmentMenuItem(menu, plugin, [target.path], kind, title);
       },
     ));
 
@@ -80,6 +166,26 @@ export function registerEncodingContextMenu(plugin: FeishuSyncPlugin): void {
           .filter(isSupportedSelectionTarget)
           .filter((target) => !isProtectedPath(target.path));
         if (supportedTargets.length === 0) return;
+
+        const whitelist = plugin.settings.folderAutoEncodingWhitelist;
+        const selectedFolders = supportedTargets.filter(
+          (target): target is TFolder =>
+            target instanceof TFolder
+            && (isFolderEncodingContainer(target.path) || !isFolderEncodingExcluded(target.path, whitelist)),
+        );
+        const selectedFiles = supportedTargets.filter(
+          (target): target is TFile => target instanceof TFile && target.extension === 'md',
+        );
+
+        if (selectedFolders.length > 0) {
+          menu.addItem((item) => item
+            .setTitle(`重新编码所选文件夹组（${selectedFolders.length}）…`)
+            .setIcon('folder-cog')
+            .onClick(() => {
+              void openContainerReencodePanel(plugin, selectedFolders.map((f) => f.path));
+            }));
+        }
+
         const ignoredCount = targets.length - supportedTargets.length;
         addTagAssignmentMenuItem(
           menu,
@@ -87,11 +193,54 @@ export function registerEncodingContextMenu(plugin: FeishuSyncPlugin): void {
           supportedTargets.map((target) => target.path),
           'selection',
           ignoredCount
-            ? `修改所选内容标签（${supportedTargets.length}，已忽略 ${ignoredCount} 项）…`
-            : '修改所选内容标签…',
+            ? `批量修改标签（${supportedTargets.length}，已忽略 ${ignoredCount} 项）…`
+            : `批量修改标签（${supportedTargets.length}）…`,
         );
+
+        if (selectedFiles.length > 0) {
+          menu.addSeparator();
+          menu.addItem((item) => item
+            .setTitle(`批量移入待精炼废话池（${selectedFiles.length}）`)
+            .setIcon('trash-2')
+            .onClick(() => {
+              void quarantineFilesToRefinePool(plugin.app, selectedFiles, true, plugin.settings.refinePoolDir);
+            }));
+        }
       },
     ));
+
+    eventRefs.push(plugin.app.workspace.on(
+      'editor-menu',
+      (menu, _editor, view) => {
+        const file = (view as { file?: TFile })?.file;
+        if (!(file instanceof TFile) || file.extension !== 'md') return;
+        if (isProtectedPath(file.path)) return;
+
+        menu.addSeparator();
+        menu.addItem((item) => item
+          .setTitle('显示 / 隐藏系统属性')
+          .setIcon('eye')
+          .onClick(() => {
+            plugin.settings.hideSystemProperties = !(plugin.settings.hideSystemProperties ?? true);
+            void plugin.saveSettings();
+            plugin.applySystemPropertiesVisibility();
+            new Notice(plugin.settings.hideSystemProperties ? '已隐藏系统属性' : '已显示系统属性');
+          }));
+        menu.addItem((item) => item
+          .setTitle('修改标签与编码…')
+          .setIcon('tag')
+          .onClick(() => {
+            void openTagAssignmentPanel(plugin, [file.path], 'file');
+          }));
+        menu.addItem((item) => item
+          .setTitle('回写到飞书')
+          .setIcon('upload')
+          .onClick(() => {
+            void pushbackDocument(plugin, file);
+          }));
+      },
+    ));
+
     eventRefs.forEach((eventRef) => plugin.registerEvent(eventRef));
     registeredPlugins.add(plugin);
   } catch (error) {
@@ -178,18 +327,9 @@ function addTagAssignmentMenuItem(
 
 function addClipMenuItem(menu: Menu, plugin: FeishuSyncPlugin, directory: string): void {
   menu.addItem((item) => item
-    .setTitle('剪藏到这里…')
+    .setTitle('剪藏飞书文档到这里…')
     .setIcon('download')
     .onClick(() => openFetchToDirectory(plugin, directory)));
-}
-
-function addFolderEncodingMenuItem(menu: Menu, plugin: FeishuSyncPlugin, path: string): void {
-  menu.addItem((item) => item
-    .setTitle('整理此容器编码…')
-    .setIcon('folder-cog')
-    .onClick(() => {
-      void openFolderEncodingPanel(plugin, path);
-    }));
 }
 
 /**
@@ -795,8 +935,8 @@ function displayPath(path: string, shortCode?: string): string {
     : basename.match(SHORT_FILE_PREFIX_RE)?.[1] ?? shortCode;
   if (!visibleCode) return path;
   return directory + basename
-    .replace(FILE_PREFIX_RE, `${visibleCode} `)
-    .replace(SHORT_FILE_PREFIX_RE, `${visibleCode} `);
+    .replace(FILE_PREFIX_RE, `${visibleCode} · `)
+    .replace(SHORT_FILE_PREFIX_RE, `${visibleCode} · `);
 }
 
 function shortCodeFromPath(path: string): string {
