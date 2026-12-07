@@ -46,13 +46,21 @@ title: 测试文档
 \`\`\`
 
 ## 1.1 [[内部链接|显示名]]
-### **加粗小节**`;
+### **加粗小节**
+
+> [!cornell-37]
+>
+>> [!note] 详细正文
+>> ## 二、左右分栏标题
+>> ### 2.1 分栏子标题`;
 
   const headings = extractHeadingsFromMarkdown(md);
   assert.deepEqual(headings, [
     { level: 1, text: '一、总览' },
     { level: 2, text: '1.1 显示名' },
     { level: 3, text: '加粗小节' },
+    { level: 2, text: '二、左右分栏标题' },
+    { level: 3, text: '2.1 分栏子标题' },
   ]);
 });
 

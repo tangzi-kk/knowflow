@@ -30,12 +30,13 @@ export function extractHeadingsFromMarkdown(markdown: string): HeadingEntry[] {
   let inFence = false;
 
   for (const line of lines) {
-    if (/^\s*(?:```|~~~)/.test(line)) {
+    const cleanLine = line.replace(/^\s*(?:>\s*)+/, '');
+    if (/^\s*(?:```|~~~)/.test(cleanLine)) {
       inFence = !inFence;
       continue;
     }
     if (inFence) continue;
-    const match = line.match(/^(#{1,6})\s+(.+?)\s*#*$/);
+    const match = cleanLine.match(/^(#{1,6})\s+(.+?)\s*#*$/);
     if (!match) continue;
     const text = match[2]
       .replace(/\[\[([^|\]]+\|)?([^\]]+)\]\]/g, '$2')
@@ -209,14 +210,18 @@ async function resolveFileHeadings(plugin: FeishuSyncPlugin, sourcePath: string)
     ? cache.frontmatter.title.trim()
     : file.basename.replace(/^[SXLZQJD]\d{2,}(?:\.[a-z]\d+)*\s*·\s*/i, '').trim() || file.basename;
 
+  const content = await plugin.app.vault.cachedRead(file);
+  const extracted = extractHeadingsFromMarkdown(content);
+  if (extracted.length > 0) {
+    return { title, headings: extracted };
+  }
   if (cache?.headings && cache.headings.length > 0) {
     return {
       title,
       headings: cache.headings.map((h) => ({ level: h.level, text: h.heading.trim() })).filter((h) => h.text),
     };
   }
-  const content = await plugin.app.vault.cachedRead(file);
-  return { title, headings: extractHeadingsFromMarkdown(content) };
+  return { title, headings: [] };
 }
 
 function navigateToHeading(plugin: FeishuSyncPlugin, sourcePath: string, headingText: string): void {
@@ -226,8 +231,8 @@ function navigateToHeading(plugin: FeishuSyncPlugin, sourcePath: string, heading
     const headingEls = container?.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6');
     if (headingEls) {
       for (const el of Array.from(headingEls)) {
-        const text = (el.dataset.heading || el.textContent || '').trim();
-        if (text === headingText) {
+        const text = (el.dataset.heading || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (text === headingText.replace(/\s+/g, ' ').trim()) {
           el.scrollIntoView({ behavior: 'smooth', block: 'start' });
           return;
         }
